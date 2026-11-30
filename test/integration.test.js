@@ -399,6 +399,45 @@ test('bad XC credentials produce an error status without wiping data', async () 
   await api('DELETE', `/api/sources/${bad.data.id}`);
 });
 
+test('"Wait while streams are playing" holds a due refresh while something plays, at most 12 hours', async () => {
+  const { jobs, db, viewers } = app.ctx;
+  const logs = [];
+  const prevLog = app.ctx.log;
+  app.ctx.log = (m) => logs.push(m);
+  const others = db.all('SELECT id, last_refresh_at FROM sources WHERE id <> ?', [xcId]);
+  const t = Math.floor(Date.now() / 1000);
+  const dueSince = (secs) => db.run('UPDATE sources SET last_refresh_at = ? - refresh_minutes * 60 - ?, last_status = ? WHERE id = ?', [t, secs, 'ok', xcId]);
+  db.run('UPDATE sources SET last_refresh_at = ? WHERE id <> ?', [t, xcId]);
+  const stop = viewers.open({ outputId: 1, ip: '10.0.0.9', who: 'Test', what: 'Channel', kind: 'live' });
+  try {
+    assert.equal((await api('PUT', '/api/settings', { refresh_hold: true })).status, 200);
+    assert.equal((await api('GET', '/api/settings')).data.refresh_hold, true);
+    dueSince(60);
+    jobs.tick();
+    assert.equal(jobs.status(xcId), null, 'held while a stream plays');
+    jobs.tick();
+    assert.equal(logs.filter((l) => l === 'Refresh of source "XC" waits: 1 stream playing').length, 1, logs.join('\n'));
+
+    // Held too long: it runs anyway.
+    dueSince(12 * 3600 + 60);
+    jobs.tick();
+    assert.ok(jobs.status(xcId), 'runs after 12 hours of waiting');
+    await jobs.idle();
+    assert.ok(logs.some((l) => l.startsWith('Source "XC": 4 channels')), 'the refresh ran (on its worker) and logged');
+
+    // Turned off: due refreshes run while streams play.
+    await api('PUT', '/api/settings', { refresh_hold: false });
+    dueSince(60);
+    jobs.tick();
+    assert.ok(jobs.status(xcId));
+    await jobs.idle();
+  } finally {
+    stop();
+    app.ctx.log = prevLog;
+    for (const o of others) db.run('UPDATE sources SET last_refresh_at = ? WHERE id = ?', [o.last_refresh_at, o.id]);
+  }
+});
+
 test('output with rules across two sources', async () => {
   const o = await api('POST', '/api/outputs', { name: 'Family' });
   assert.equal(o.status, 201);

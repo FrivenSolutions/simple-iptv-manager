@@ -728,7 +728,7 @@ function streamsText(s) {
 }
 
 function stat(v, label) {
-  return h('div', { class: 'stat' }, h('b', null, v ?? 0), h('span', null, label));
+  return h('div', { class: 'stat' }, h('b', null, typeof v === 'number' ? v.toLocaleString() : v ?? 0), h('span', null, label));
 }
 
 // ---------------------------------------------------------------- sources --
@@ -757,10 +757,10 @@ function sourceRow(s, update) {
     h('td', { class: 'wide' }, h('a', { href: `#/sources/${s.id}`, class: 'strong' }, s.name), h('div', { class: 'meta' }, TYPE_LABELS[s.type])),
     h('td', { class: 'wide' }, statusBadge(s), s.last_error ? h('div', { class: 'meta clip', title: s.last_error }, s.last_error) : null,
       streamsText(s) ? h('div', { class: 'meta' }, streamsText(s)) : null),
-    h('td', { class: 'num', 'data-label': 'Channels' }, s.counts.channels,
+    h('td', { class: 'num', 'data-label': 'Channels' }, s.counts.channels.toLocaleString(),
       s.counts.movies || s.counts.series ? h('div', { class: 'meta' }, vodCounts(s)) : null),
-    h('td', { class: 'num', 'data-label': 'Categories' }, s.counts.categories),
-    h('td', { class: 'num', 'data-label': 'Guide matched' }, s.counts.epg_matched),
+    h('td', { class: 'num', 'data-label': 'Categories' }, s.counts.categories.toLocaleString()),
+    h('td', { class: 'num', 'data-label': 'Guide matched' }, s.counts.epg_matched.toLocaleString()),
     h('td', { class: 'wide', 'data-label': 'Last refresh' }, ago(s.last_refresh_at), h('div', { class: 'meta' }, s.next_refresh_at ? `next ${ago(s.next_refresh_at)}` : 'manual only')),
     h('td', { class: 'actions' },
       h('button', { class: 'btn', disabled: !!s.job, onclick: () => attempt(() => api('POST', `/api/sources/${s.id}/refresh`), 'Refresh started').then(update) }, 'Refresh'),
@@ -905,7 +905,7 @@ async function sourceDetail(main, id) {
       cats.filter((c) => !q || (c.custom_name || c.name).toLowerCase().includes(q)).map((c) =>
         h('button', { class: `cat-item ${state.category === c.id ? 'on' : ''}`, onclick: () => pick(c.id), title: c.name },
           h('span', null, c.custom_name || c.name, c.is_new ? badge('new', 'info') : null, jellyfinBadges(c)),
-          h('span', { class: 'count' }, c.channel_count))));
+          h('span', { class: 'count' }, c.channel_count.toLocaleString()))));
   };
   const pick = (cid) => {
     state.category = cid;
@@ -1605,7 +1605,7 @@ async function outputEditor(main, id) {
         chans += c.in_count ?? c.channel_count;
       }
     }
-    summary.textContent = `${inc} of ${cats.length} categories · about ${chans} channels${dirty ? ' (preview)' : ''}`;
+    summary.textContent = `${inc} of ${cats.length} categories · about ${chans.toLocaleString()} channels${dirty ? ' (preview)' : ''}`;
     const LIMIT = 500;
     const shownRows = rows.slice(0, LIMIT);
     // Per group on screen: its first and last row (the expander goes on the first, the list after the last).
@@ -1635,7 +1635,7 @@ async function outputEditor(main, id) {
             c.channel_rules?.length ? badge(`${c.channel_rules.length} channel rule${c.channel_rules.length === 1 ? '' : 's'}`, 'info') : null,
             c.hide_empty ? badge('hides empty events', 'info') : null,
             c.hide_by_guide ? badge(c.hide_unlisted ? 'hides by guide + unlisted' : 'hides by guide', 'info') : null,
-            h('span', { class: 'meta' }, ` · ${st.included && c.in_count != null && c.in_count < c.channel_count ? `${c.in_count}/` : ''}${c.channel_count} ch · ${reasonText(st)}`),
+            h('span', { class: 'meta' }, ` · ${st.included && c.in_count != null && c.in_count < c.channel_count ? `${c.in_count.toLocaleString()}/` : ''}${c.channel_count.toLocaleString()} ch · ${reasonText(st)}`),
             hitLine(c)),
           h('button', { class: 'icon-btn', title: 'Edit group (display name, Jellyfin category)', onclick: () => editCategory(c, reloadCats, { names: cats.map((x) => x.custom_name || x.clean_name || x.name) }) }, '✎'),
           h('span', { class: 'segmented small' }, seg('Auto', null, ''), seg('Include', 'include', 'inc'), seg('Exclude', 'exclude', 'exc')));
@@ -1869,7 +1869,7 @@ async function outputEditor(main, id) {
           h('span', { class: 'hint' }, 'Filter channels inside this category by name. Channels the provider adds later are sorted by these rules too.')),
         ruleBox),
       h('div', { class: 'ch-toolbar' },
-        h('span', { class: 'meta' }, `${included} of ${chans.length} channels included`),
+        h('span', { class: 'meta' }, `${included.toLocaleString()} of ${chans.length.toLocaleString()} channels included`),
         sortPicker('Sort', data.ch_sort || '', [
           ['', `Same as output (${{ name: 'name', custom: 'custom' }[o.ch_sort] || 'provider order'})`],
           ['provider', 'Provider order'], ['name', 'Name'], ['custom', 'Custom'],
@@ -1941,7 +1941,7 @@ async function outputEditor(main, id) {
   const urlsCard = h('section', { class: 'card' });
   const drawUrls = () => {
     fill(urlsCard, 
-      h('div', { class: 'card-head' }, h('h2', null, 'Connect your apps'), h('span', { class: 'meta' }, `${o.channel_count} channels live`)),
+      h('div', { class: 'card-head' }, h('h2', null, 'Connect your apps'), h('span', { class: 'meta' }, `${(o.channel_count || 0).toLocaleString()} channels live`)),
       copyField('M3U playlist', o.urls.m3u),
       copyField('XMLTV guide', o.urls.epg),
       copyField('XMLTV guide (gzip)', o.urls.epg_gz),
@@ -3054,6 +3054,7 @@ async function settingsView(main) {
     twoFactorCard(await api('GET', '/api/2fa')),
     updatesCard(await api('GET', '/api/updates')),
     alertsCard(s),
+    refreshCard(s),
     widgetCard(s, (await api('GET', '/api/widget-key')).key),
     lightCard(s, await api('GET', '/api/light')),
     emptyEventCard(s),
@@ -3120,6 +3121,23 @@ function lightCard(s, st) {
     result);
   draw();
   return card;
+}
+
+/** Scheduled source refreshes: whether they wait for streams to stop. */
+function refreshCard(s) {
+  return h('section', { class: 'card narrow' },
+    h('h2', null, 'Source refreshes'),
+    h('label', { class: 'check' },
+      h('input', {
+        type: 'checkbox',
+        checked: s.refresh_hold,
+        onchange: (e) => attempt(() => api('PUT', '/api/settings', { refresh_hold: e.target.checked }),
+          e.target.checked ? 'Refreshes wait while streams play' : 'Refreshes run on schedule').then(() => { s.refresh_hold = e.target.checked; }),
+      }),
+      ' Wait while streams are playing'),
+    h('span', { class: 'hint' },
+      'A scheduled refresh that comes due while anything plays through this server waits until it stops, for at most 12 hours. ',
+      'Refreshing by hand, or after changing a source, still happens right away.'));
 }
 
 /** Where to push alerts (a source that keeps failing, an expiring account, a guide that ran out). */

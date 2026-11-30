@@ -58,7 +58,8 @@ export function createApp({
 } = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.rmSync(path.join(dataDir, 'tmp'), { recursive: true, force: true });
-  const db = openDb(path.join(dataDir, 'iptv-manager.db'));
+  const dbFile = path.join(dataDir, 'iptv-manager.db');
+  const db = openDb(dbFile);
 
   if (!db.getSetting('secret')) db.setSetting('secret', randomToken(32));
   // ADMIN_PASSWORD is applied on every start, which doubles as password recovery.
@@ -75,6 +76,7 @@ export function createApp({
 
   const ctx = {
     db,
+    dbFile,
     dataDir,
     log,
     hdhrApi: hdhrApiBase,

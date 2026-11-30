@@ -35,7 +35,8 @@ export function findXcOutput(db, username, password) {
   if (!login || !safeEqual(login.password, password)) return null;
   // "Last used", to see whether a shared login is still in use (written at most once a minute).
   const t = now();
-  if (!login.last_used_at || login.last_used_at < t - 60) db.run('UPDATE output_xc_logins SET last_used_at = ? WHERE id = ?', [t, login.id]);
+  // Skipped while a refresh is writing: it is retried on the next request.
+  if (!login.last_used_at || login.last_used_at < t - 60) db.tryRun('UPDATE output_xc_logins SET last_used_at = ? WHERE id = ?', [t, login.id]);
   return login.output_id;
 }
 

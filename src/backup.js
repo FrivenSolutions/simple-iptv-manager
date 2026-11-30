@@ -56,6 +56,7 @@ export function exportSettings(db, { secrets = true, appVersion = null } = {}) {
       guide_patterns: customGuide ? JSON.parse(customGuide) : null,
       advanced: db.getSetting('ui_advanced') === '1',
       guide_logo_fallback: db.getSetting('guide_logo_fallback') === '1',
+      refresh_hold: db.getSetting('refresh_hold') === '1',
       light_encoder: db.getSetting('light_encoder') || 'auto',
       light_max: Number(db.getSetting('light_max')) || DEFAULT_LIGHT_MAX,
       // An ntfy topic URL works like a password, so it only travels with secrets.
@@ -207,6 +208,7 @@ export function importSettings(db, data) {
     // Missing in older files: off, as it was then.
     db.setSetting('ui_advanced', data.settings?.advanced ? 1 : 0);
     db.setSetting('guide_logo_fallback', data.settings?.guide_logo_fallback ? 1 : 0);
+    db.setSetting('refresh_hold', data.settings?.refresh_hold ? 1 : 0);
     db.setSetting('light_encoder', ENCODERS.includes(data.settings?.light_encoder) ? data.settings.light_encoder : null);
     db.setSetting('light_max', Number.isInteger(data.settings?.light_max) && data.settings.light_max >= 1 && data.settings.light_max <= 16 ? data.settings.light_max : null);
     const nt = ['ntfy', 'webhook'].includes(data.settings?.notify_type) ? data.settings.notify_type : '';

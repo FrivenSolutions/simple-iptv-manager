@@ -412,11 +412,29 @@ export function openDb(file) {
     get: (sql, p) => prep(sql).get(...bind(p)),
     run: (sql, p) => prep(sql).run(...bind(p)),
     exec: (sql) => raw.exec(sql),
-    // Synchronous transaction; nested calls join the outer one.
+    /**
+     * A write that can be skipped: done if the database is free, else dropped (false) rather than
+     * waiting, since a refresh writes from its own thread and streams must not wait on it.
+     */
+    tryRun(sql, p) {
+      raw.exec('PRAGMA busy_timeout = 0');
+      try {
+        prep(sql).run(...bind(p));
+        return true;
+      } catch (e) {
+        if (e.errcode === 5 || /database is locked/i.test(e.message)) return false;
+        throw e;
+      } finally {
+        raw.exec('PRAGMA busy_timeout = 5000');
+      }
+    },
+    // Synchronous transaction; nested calls join the outer one. IMMEDIATE takes the write lock up
+    // front: with a refresh writing from its own connection, a transaction that read first could
+    // otherwise fail at its first write instead of waiting its turn.
     tx(fn) {
       if (depth > 0) return fn();
       depth++;
-      raw.exec('BEGIN');
+      raw.exec('BEGIN IMMEDIATE');
       try {
         const r = fn();
         raw.exec('COMMIT');

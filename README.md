@@ -475,6 +475,16 @@ on/off switch. They sit on the same disk as the database, so copy one elsewhere 
 Each problem is sent once, and a "Resolved" note follows when it clears (expiry warnings just move
 on to the next step). The same list shows on the dashboard. Use **Send test** to check the address.
 
+### Source refreshes
+
+Each source refreshes on its own schedule (set on the source). A refresh runs on its own thread,
+so streams keep playing smoothly while it reads a big channel list and guide, even on a slow disk.
+
+**Settings → Source refreshes → Wait while streams are playing** holds a scheduled refresh that
+comes due while anything plays through this server (proxy mode), until it stops, for at most 12
+hours. It also keeps the refresh's download off your internet connection during a game. Refreshing
+by hand, or after changing a source, still happens right away.
+
 ### Advanced options
 
 Turn on **Settings → Show advanced options** to see features most setups don't need. Turning it
@@ -783,7 +793,7 @@ The layout of `src/`:
 |---|---|
 | `server.js`, `app.js`, `http.js` | Entry point, routing, published outputs |
 | `api.js`, `auth.js`, `totp.js` | Admin REST API, login and two-factor sign-in |
-| `ingest.js`, `m3u.js`, `xmltv.js`, `hdhomerun.js`, `fetch.js` | Fetching and parsing sources and guides |
+| `ingest.js`, `refreshworker.js`, `m3u.js`, `xmltv.js`, `hdhomerun.js`, `fetch.js` | Fetching and parsing sources and guides (each refresh on its own thread) |
 | `vod.js`, `jsonstream.js` | Movies and series (big lists read one entry at a time) |
 | `epgmatch.js`, `filters.js` | Guide matching, category/channel rules, name cleanup |
 | `outputs/` | M3U, XMLTV and Xtream Codes output (live, movies and series) |

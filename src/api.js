@@ -397,6 +397,7 @@ export function registerApi(router, ctx) {
       // "Show advanced options" (UI only) and the advanced features it reveals.
       advanced: db.getSetting('ui_advanced') === '1',
       guide_logo_fallback: db.getSetting('guide_logo_fallback') === '1',
+      refresh_hold: db.getSetting('refresh_hold') === '1',
       notify_type: db.getSetting('notify_type') || '',
       notify_url: db.getSetting('notify_url') || '',
       light_encoder: ctx.light.setting(),
@@ -424,6 +425,7 @@ export function registerApi(router, ctx) {
       db.setSetting('notify_url', url);
     }
     if (body.guide_logo_fallback !== undefined) db.setSetting('guide_logo_fallback', bool(body.guide_logo_fallback));
+    if (body.refresh_hold !== undefined) db.setSetting('refresh_hold', bool(body.refresh_hold));
     if (body.light_encoder !== undefined) {
       if (!ENCODERS.includes(body.light_encoder)) throw new HttpError(400, 'Unknown encoder');
       db.setSetting('light_encoder', body.light_encoder);
