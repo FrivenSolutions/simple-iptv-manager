@@ -74,7 +74,14 @@ const notified = [];
 // a channel segment by segment.
 // Ids in live.doubled do the same but skip every third burst (gaps of 360 and 760 ms), like a provider
 // that now and then sends two bursts together.
-const live = { open: new Map(), requests: 0, paused: new Set(), bursty: new Set(), doubled: new Set() };
+// live.stall(id) silences the connections open now for that id (a new one streams), live.end(id)
+// closes them, and ids in live.refuse answer 503.
+const live = {
+  open: new Map(), requests: 0, paused: new Set(), bursty: new Set(), doubled: new Set(), refuse: new Set(),
+  conns: new Map(), // id -> Set of { res, silent }
+  stall(id) { for (const c of this.conns.get(id) || []) c.silent = true; },
+  end(id) { for (const c of this.conns.get(id) || []) c.res.end(); },
+};
 
 const xmltvTime = (d) => d.toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
 function guide(ids) {
@@ -178,16 +185,21 @@ function startUpstream() {
     const liveId = /^\/live\/xu\/xp\/(95\d)\.ts$/.exec(u.pathname)?.[1];
     if (liveId) {
       live.requests++;
+      if (live.refuse.has(liveId)) return res.writeHead(503).end();
       live.open.set(liveId, (live.open.get(liveId) || 0) + 1);
       res.writeHead(200, { 'content-type': 'video/mp2t' });
       const fat = liveId === '958' ? Buffer.alloc(65536, 0x47) : null;
+      const conn = { res, silent: false };
+      if (!live.conns.has(liveId)) live.conns.set(liveId, new Set());
+      live.conns.get(liveId).add(conn);
       const timer = setInterval(() => {
-        if (live.paused.has(liveId) || (live.bursty.has(liveId) && Date.now() % 400 >= 40)) return;
+        if (conn.silent || live.paused.has(liveId) || (live.bursty.has(liveId) && Date.now() % 400 >= 40)) return;
         if (live.doubled.has(liveId) && (Date.now() % 400 >= 40 || Math.floor(Date.now() / 400) % 3 === 0)) return;
         res.write(fat || `chunk-${liveId};`);
       }, 20);
       res.on('close', () => {
         clearInterval(timer);
+        live.conns.get(liveId).delete(conn);
         live.open.set(liveId, live.open.get(liveId) - 1);
       });
       return;
@@ -1745,6 +1757,96 @@ test('stall diagnostics: provider pauses and viewers falling behind, on the dash
   } finally {
     [streams.stallMs, streams.lagShowBytes, streams.lagLogBytes, streams.lagSustainMs, app.ctx.log] = saved;
     live.paused.clear();
+    await api('DELETE', `/api/outputs/${o.id}`);
+  }
+});
+
+test('reconnect test mode: a stalled or ended provider connection is reopened while the viewer stays connected', async () => {
+  const o = (await api('POST', '/api/outputs', { name: 'Reconnect' })).data;
+  await api('PUT', `/api/outputs/${o.id}`, { stream_mode: 'proxy', source_ids: [xcId], rules: [{ action: 'include', op: 'equals', value: 'us| checks' }] });
+  const text = await (await fetch(`${base}/o/${o.token}/playlist.m3u`)).text();
+  const url = text.split('\n')[text.split('\n').findIndex((l) => l.endsWith(',Pausing')) + 1];
+  const { streams } = app.ctx;
+  const keys = ['stallMs', 'reconnectMinMs', 'watchdogMs', 'reconnectWaitMs', 'reconnectMax'];
+  const saved = [keys.map((k) => streams[k]), app.ctx.log];
+  const logs = [];
+  Object.assign(streams, { stallMs: 300, reconnectMinMs: 400, watchdogMs: 50, reconnectWaitMs: 50 });
+  app.ctx.log = (m) => logs.push(m);
+  const until = async (cond, what, ms = 8000) => {
+    for (const end = Date.now() + ms; Date.now() < end && !(await cond());) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(await cond(), what);
+  };
+  // A viewer that keeps reading, on one connection the whole time.
+  const watch = async () => {
+    const r = await fetch(url);
+    const reader = r.body.getReader();
+    const v = { bytes: 0, ended: false, stop: () => reader.cancel().catch(() => {}) };
+    (async () => {
+      for (;;) {
+        const { done, value } = await reader.read().catch(() => ({ done: true }));
+        if (done) break;
+        v.bytes += value.length;
+      }
+      v.ended = true;
+    })();
+    return v;
+  };
+  const flowing = async (v, what) => {
+    const b = v.bytes;
+    await until(() => v.bytes > b + 200, what);
+  };
+  try {
+    assert.equal((await api('PUT', '/api/settings', { stream_reconnect: true })).status, 200);
+    assert.equal((await api('GET', '/api/settings')).data.stream_reconnect, true);
+    const v = await watch();
+    await flowing(v, 'streaming');
+    const before = live.requests;
+
+    // The provider's connection goes quiet, but a new one streams: reopened, same viewer.
+    live.stall('957');
+    await until(() => logs.some((l) => /^Stream "Pausing": the provider sent nothing for \d+ s after [\d.]+ min; reconnecting \(test mode\)$/.test(l)), logs.join('\n'));
+    await until(() => logs.some((l) => /^Stream "Pausing": video again [\d.]+ s after reconnecting \([\d.]+ s without video in all\)$/.test(l)), logs.join('\n'));
+    await flowing(v, 'the viewer gets video again on the same connection');
+    assert.equal(live.requests - before, 1, 'one new provider request');
+    await until(() => live.open.get('957') === 1, 'the stuck connection was closed: one at a time');
+    assert.ok(!v.ended);
+
+    // The provider ends the stream: reopened too.
+    live.end('957');
+    await until(() => logs.some((l) => /^Stream "Pausing": the provider ended it after [\d.]+ min; reconnecting \(test mode\)$/.test(l)), logs.join('\n'));
+    await flowing(v, 'still the same viewer connection');
+    assert.ok(!v.ended);
+
+    // The provider refuses the new connection: tried a few times, then it ends as before.
+    live.refuse.add('957');
+    live.end('957');
+    await until(() => logs.some((l) => /^Stream "Pausing": reconnecting failed \(the provider refused it \(HTTP 503, an error on the provider's side\)\); the stream ends for its viewers$/.test(l)), logs.join('\n'));
+    await until(() => v.ended, 'the viewer is told it ended');
+    live.refuse.delete('957');
+
+    // Past the cap (here: no more reopens), an ended stream ends and a stall is waited out.
+    streams.reconnectMax = 0;
+    const w = await watch();
+    await flowing(w, 'streaming');
+    live.end('957');
+    await until(() => w.ended && logs.some((l) => /^Stream "Pausing": the provider ended it after [\d.]+ min$/.test(l)), 'ended as before');
+
+    // Turned off: the same.
+    streams.reconnectMax = saved[0][4];
+    await api('PUT', '/api/settings', { stream_reconnect: false });
+    const x = await watch();
+    await flowing(x, 'streaming');
+    const n = logs.length;
+    live.stall('957');
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.ok(!logs.slice(n).some((l) => l.includes('reconnecting')), 'no reconnect when off');
+    x.stop();
+    await until(() => live.open.get('957') === 0, 'closed');
+  } finally {
+    keys.forEach((k, i) => { streams[k] = saved[0][i]; });
+    app.ctx.log = saved[1];
+    live.refuse.clear();
+    await api('PUT', '/api/settings', { stream_reconnect: false });
     await api('DELETE', `/api/outputs/${o.id}`);
   }
 });

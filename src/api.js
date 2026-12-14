@@ -398,6 +398,7 @@ export function registerApi(router, ctx) {
       advanced: db.getSetting('ui_advanced') === '1',
       guide_logo_fallback: db.getSetting('guide_logo_fallback') === '1',
       refresh_hold: db.getSetting('refresh_hold') === '1',
+      stream_reconnect: db.getSetting('stream_reconnect') === '1',
       notify_type: db.getSetting('notify_type') || '',
       notify_url: db.getSetting('notify_url') || '',
       light_encoder: ctx.light.setting(),
@@ -426,6 +427,7 @@ export function registerApi(router, ctx) {
     }
     if (body.guide_logo_fallback !== undefined) db.setSetting('guide_logo_fallback', bool(body.guide_logo_fallback));
     if (body.refresh_hold !== undefined) db.setSetting('refresh_hold', bool(body.refresh_hold));
+    if (body.stream_reconnect !== undefined) db.setSetting('stream_reconnect', bool(body.stream_reconnect));
     if (body.light_encoder !== undefined) {
       if (!ENCODERS.includes(body.light_encoder)) throw new HttpError(400, 'Unknown encoder');
       db.setSetting('light_encoder', body.light_encoder);

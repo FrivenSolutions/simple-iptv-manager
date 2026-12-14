@@ -59,6 +59,15 @@ const BOOTSTRAP_FACTOR = 3;
 const LAG_SHOW_BYTES = 2 * 1024 * 1024;
 const LAG_LOG_BYTES = 4 * 1024 * 1024;
 const LAG_SUSTAIN_MS = 5000;
+// "Reconnect stalled streams" (Settings, a test mode): a stream silent this long (and past its
+// own pause mark) is reopened at the provider while its viewers stay connected; a stream the
+// provider ends is reopened too. Each try makes up to RECONNECT_TRIES requests, RECONNECT_WAIT_MS
+// apart; past RECONNECT_MAX reconnects in RECONNECT_WINDOW_MS a stream waits out stalls instead.
+const RECONNECT_MIN_MS = 8000;
+const RECONNECT_TRIES = 3;
+const RECONNECT_WAIT_MS = 2000;
+const RECONNECT_MAX = 5;
+const RECONNECT_WINDOW_MS = 10 * 60_000;
 /**
  * How far a client is behind the live point: what is queued for it, less what it was handed on
  * joining (the replayed cushion, queued first) and hasn't received yet. That part is meant to be
@@ -112,6 +121,9 @@ class Hub {
     this.ch = ch;
     this.clients = new Set();
     this.ac = new AbortController();
+    this.upAc = new AbortController(); // the current provider connection only (a reconnect replaces it)
+    this.url = url;
+    this.reconnects = []; // when this stream was reopened (test mode), for the cap
     this.closed = false;
     this.started = Date.now();
     this.lastData = null; // when the provider last sent anything (null until the first chunk)
@@ -183,7 +195,7 @@ class Hub {
   async open(url) {
     let up;
     try {
-      up = await fetch(url, { headers: { 'user-agent': this.ch.user_agent || DEFAULT_UA }, signal: this.ac.signal, redirect: 'follow' });
+      up = await this.request();
     } catch (e) {
       // Aborted means everyone who asked gave up while it was opening: not the provider's doing.
       if (!this.ac.signal.aborted) this.streams.refused(this.ch.source_id, this.ch.name, refusalReason(e));
@@ -202,8 +214,95 @@ class Hub {
       this.close();
       return text == null ? { status: 502 } : { hls: text, url: up.url };
     }
-    this.pump(up.body);
+    this.run(up.body);
     return { ts: ct || 'video/mp2t' };
+  }
+
+  /** A request to the provider for this stream, abortable on its own (a reconnect) or with the hub. */
+  request() {
+    this.upAc = new AbortController();
+    return fetch(this.url, {
+      headers: { 'user-agent': this.ch.user_agent || DEFAULT_UA },
+      signal: AbortSignal.any([this.ac.signal, this.upAc.signal]),
+      redirect: 'follow',
+    });
+  }
+
+  /** Silence that gets a stream reopened (test mode): past its pause mark, and never under the minimum. */
+  reconnectAfter() {
+    return Math.max(this.pauseAfter(), this.streams.reconnectMinMs);
+  }
+
+  /** Whether this stream may be reopened now: the setting is on and it is under the cap. */
+  mayReconnect() {
+    if (!this.streams.reconnectOn()) return false;
+    const cutoff = Date.now() - this.streams.reconnectWindowMs;
+    this.reconnects = this.reconnects.filter((t) => t > cutoff);
+    return this.reconnects.length < this.streams.reconnectMax;
+  }
+
+  /** Feeds viewers from the provider; in test mode, a stalled or ended connection is replaced. */
+  async run(body) {
+    const started = Date.now();
+    this.mins = () => Math.round((Date.now() - started) / 6000) / 10;
+    while (body) {
+      const end = await this.pump(body);
+      if (this.ac.signal.aborted || !this.clients.size) break;
+      body = await this.reconnect(end);
+    }
+    this.close();
+  }
+
+  /**
+   * The provider connection ended or stalled with viewers still on it. In test mode, open a new
+   * one (the viewers stay connected and carry on from it); otherwise, or when that fails, it ends.
+   */
+  async reconnect(end) {
+    const log = (msg) => this.streams.ctx.log?.(msg);
+    const secs = (ms) => Math.max(1, Math.round(ms / 1000));
+    const name = `Stream "${this.ch.name}"`;
+    const what = end.kind === 'stalled' ? `the provider sent nothing for ${secs(end.silentMs)} s`
+      : `the provider ${end.error ? `connection failed (${end.error.message})` : 'ended it'}`;
+    if (end.kind !== 'stalled' && !this.mayReconnect()) {
+      log(`${name}: ${what} after ${this.mins()} min`);
+      return null;
+    }
+    if (end.kind === 'stalled') {
+      this.pauses++;
+      this.longestPause = Math.max(this.longestPause, end.silentMs);
+    }
+    this.reconnects.push(Date.now());
+    log(`${name}: ${what} after ${this.mins()} min; reconnecting (test mode)`);
+    const t0 = Date.now();
+    let reason = '';
+    for (let n = 1; n <= this.streams.reconnectTries; n++) {
+      if (n > 1) await new Promise((r) => setTimeout(r, this.streams.reconnectWaitMs));
+      if (this.ac.signal.aborted || !this.clients.size) return null;
+      let up;
+      try {
+        up = await this.request();
+      } catch (e) {
+        if (this.ac.signal.aborted) return null;
+        reason = refusalReason(e);
+        continue;
+      }
+      if (!up.ok || !up.body) {
+        up.body?.cancel().catch(() => {});
+        reason = refusalReason(null, up.status);
+        continue;
+      }
+      if (isHls(up.headers.get('content-type') || '', up.url)) {
+        up.body.cancel().catch(() => {});
+        reason = 'the provider answered with a playlist this time';
+        break;
+      }
+      // The first video on the new connection is logged against how long it was silent.
+      this.lastData = null;
+      this.reconnecting = { t0, silentMs: end.kind === 'stalled' ? end.silentMs : 0 };
+      return up.body;
+    }
+    log(`${name}: reconnecting failed (${reason}); the stream ends for its viewers`);
+    return null;
   }
 
   /** Keeps the last REPLAY_MS of the stream (at most REPLAY_BYTES) for whoever joins next. */
@@ -238,11 +337,23 @@ class Hub {
     });
   }
 
+  /** Reads one provider connection until it ends, fails or (test mode) stalls; says which. */
   async pump(body) {
-    const started = Date.now();
-    const mins = () => Math.round((Date.now() - started) / 6000) / 10;
+    const mins = this.mins;
     const log = (msg) => this.streams.ctx.log?.(msg);
     let failure = null;
+    let stalled = 0;
+    const connectedAt = Date.now();
+    const upAc = this.upAc;
+    // Test mode: a stream silent past its mark is cut here and reopened (run/reconnect).
+    const watchdog = setInterval(() => {
+      if (!this.clients.size || this.waiting || stalled) return;
+      const silent = Date.now() - (this.lastData ?? connectedAt);
+      if (silent >= this.reconnectAfter() && this.mayReconnect()) {
+        stalled = silent;
+        upAc.abort();
+      }
+    }, this.streams.watchdogMs);
     try {
       for await (const chunk of Readable.fromWeb(body)) {
         // Clients attach as soon as the response starts; by the first chunk, none left means
@@ -254,6 +365,12 @@ class Hub {
         // kept (above) for whoever joins first.
         if (!this.clients.size) continue;
         const now = Date.now();
+        if (this.reconnecting) {
+          const { t0, silentMs } = this.reconnecting;
+          this.reconnecting = null;
+          const secs1 = (ms) => Math.round(ms / 100) / 10;
+          log(`Stream "${this.ch.name}": video again ${secs1(now - t0)} s after reconnecting${silentMs ? ` (${secs1(silentMs + now - t0)} s without video in all)` : ''}`);
+        }
         if (this.lastData) {
           const gap = now - this.lastData;
           const r = this.rhythm();
@@ -314,18 +431,22 @@ class Hub {
         // provider hold the rest until one of them catches up. Not counted as a provider pause.
         const viewers = [...this.clients].filter((c) => !c.iptvmEncoder);
         if (viewers.length && viewers.every((c) => behindOf(c) >= this.streams.pauseAtBytes)) {
-          await anyDrained(viewers, 10_000);
+          this.waiting = true;
+          try {
+            await anyDrained(viewers, 10_000);
+          } finally {
+            this.waiting = false;
+          }
           this.lastData = Date.now();
         }
       }
     } catch (e) {
-      failure = e; // upstream dropped, or aborted because everyone left
+      failure = e; // upstream dropped, aborted because everyone left, or cut as stalled
+    } finally {
+      clearInterval(watchdog);
     }
-    // Ended while people were still watching: the provider closed it (or the connection broke).
-    if (this.clients.size && !this.ac.signal.aborted) {
-      log(`Stream "${this.ch.name}": the provider ${failure ? `connection failed (${failure.message})` : 'ended it'} after ${mins()} min`);
-    }
-    this.close();
+    if (stalled) return { kind: 'stalled', silentMs: stalled };
+    return failure ? { kind: 'failed', error: failure } : { kind: 'ended' };
   }
 
   close() {
@@ -357,6 +478,17 @@ export class Streams {
     this.replayMs = REPLAY_MS;
     this.replayBytes = REPLAY_BYTES;
     this.pauseAtBytes = PAUSE_AT_BYTES;
+    this.reconnectMinMs = RECONNECT_MIN_MS;
+    this.reconnectTries = RECONNECT_TRIES;
+    this.reconnectWaitMs = RECONNECT_WAIT_MS;
+    this.reconnectMax = RECONNECT_MAX;
+    this.reconnectWindowMs = RECONNECT_WINDOW_MS;
+    this.watchdogMs = 1000;
+  }
+
+  /** "Reconnect stalled streams" (Settings): the test mode is on. */
+  reconnectOn() {
+    return this.ctx.db.getSetting('stream_reconnect') === '1';
   }
 
   /**

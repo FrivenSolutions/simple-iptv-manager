@@ -485,6 +485,20 @@ comes due while anything plays through this server (proxy mode), until it stops,
 hours. It also keeps the refresh's download off your internet connection during a game. Refreshing
 by hand, or after changing a source, still happens right away.
 
+### Provider stalls (test mode)
+
+Some providers now and then stop sending a channel for 10 to 30 seconds, and players with a small
+buffer give up and restart the stream. **Settings → Provider stalls → Reconnect stalled streams**
+tries reopening the channel at the provider instead, in Proxy mode, while players stay connected.
+It kicks in after about 8 seconds of silence (longer for channels that send in bursts), or when the
+provider ends a stream. It does this at most 5 times in 10 minutes per channel, and the old
+connection closes before the new one opens, so it never uses an extra connection on the account.
+
+It is a test: whether it helps depends on whether a fresh connection gets video when the stuck one
+doesn't. The log shows each reconnect and when video came back (`video again 0.8 s after
+reconnecting (9.4 s without video in all)`), to compare with the pauses logged without it. Some
+players may glitch briefly at the switch. A bigger buffer in the player is the other remedy.
+
 ### Advanced options
 
 Turn on **Settings → Show advanced options** to see features most setups don't need. Turning it

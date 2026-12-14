@@ -3055,6 +3055,7 @@ async function settingsView(main) {
     updatesCard(await api('GET', '/api/updates')),
     alertsCard(s),
     refreshCard(s),
+    reconnectCard(s),
     widgetCard(s, (await api('GET', '/api/widget-key')).key),
     lightCard(s, await api('GET', '/api/light')),
     emptyEventCard(s),
@@ -3138,6 +3139,24 @@ function refreshCard(s) {
     h('span', { class: 'hint' },
       'A scheduled refresh that comes due while anything plays through this server waits until it stops, for at most 12 hours. ',
       'Refreshing by hand, or after changing a source, still happens right away.'));
+}
+
+/** Test mode: reopen a stalled provider connection while players stay connected. */
+function reconnectCard(s) {
+  return h('section', { class: 'card narrow' },
+    h('h2', null, 'Provider stalls (test mode)'),
+    h('label', { class: 'check' },
+      h('input', {
+        type: 'checkbox',
+        checked: s.stream_reconnect,
+        onchange: (e) => attempt(() => api('PUT', '/api/settings', { stream_reconnect: e.target.checked }),
+          e.target.checked ? 'Stalled streams are reopened' : 'Stalled streams are waited out').then(() => { s.stream_reconnect = e.target.checked; }),
+      }),
+      ' Reconnect stalled streams'),
+    h('span', { class: 'hint' },
+      'In Proxy mode, when the provider stops sending a channel for about 8 seconds or more (longer for channels that send in bursts), or ends it, ',
+      'the stream is reopened at the provider while players stay connected. At most 5 times in 10 minutes per channel. ',
+      'The log says how long each one took to get video back, to show whether it helps. Some players may glitch briefly when it switches.'));
 }
 
 /** Where to push alerts (a source that keeps failing, an expiring account, a guide that ran out). */
