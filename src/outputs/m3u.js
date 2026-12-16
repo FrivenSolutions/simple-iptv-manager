@@ -1,3 +1,5 @@
+import { isRtsp } from '../rtsp.js';
+
 export function streamExt(url) {
   const m = /\.(m3u8|ts|mp4|mkv)(?:\?|$)/i.exec(url || '');
   return m ? m[1].toLowerCase() : 'ts';
@@ -6,9 +8,12 @@ export function streamExt(url) {
 /** Whether the output converts channels for playback (stream.js), so its streams go through here. */
 export const converts = (output) => !!output.convert_mode && output.convert_mode !== 'off';
 
+/** Whether players get the provider's own URL: Direct mode, except for cameras (see rtsp.js). */
+export const isDirect = (output, ch) => output.stream_mode === 'direct' && !converts(output) && !isRtsp(ch.url);
+
 /** The URL an IPTV client should play for a channel in this output. */
 export function streamUrl(base, output, ch) {
-  if (output.stream_mode === 'direct' && !converts(output)) return ch.url;
+  if (isDirect(output, ch)) return ch.url;
   return `${base}/s/${output.token}/${ch.id}.${streamExt(ch.url)}`;
 }
 
@@ -30,7 +35,7 @@ export function buildM3U(output, channels, base, urlFor = (ch) => streamUrl(base
     line += `,${String(ch.name).replace(/[\r\n]+/g, ' ')}`;
     out.push(line);
     // Per-stream player options only make sense when the client talks to the provider itself.
-    if (output.stream_mode === 'direct' && !converts(output)) out.push(...ch.opts);
+    if (isDirect(output, ch)) out.push(...ch.opts);
     out.push(urlFor(ch));
   }
   return out.join('\n') + '\n';

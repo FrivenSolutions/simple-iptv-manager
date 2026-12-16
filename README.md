@@ -384,6 +384,26 @@ needed, because the output is re-evaluated at least once a minute. A few things 
 
 The two toggles are independent, and hand picks win over both.
 
+### Cameras (RTSP)
+
+Cameras and NVRs with `rtsp://` links can be channels. List them in a playlist file and upload it
+under **Sources → Add source → M3U**:
+
+```
+#EXTM3U
+#EXTINF:-1 group-title="Cameras",Driveway
+rtsp://user:password@192.168.1.50:554/h264Preview_01_main
+```
+
+While someone watches, ffmpeg reads the camera and passes the video on as it is (no encoding, so
+little CPU), with the sound as AAC. Everyone on a camera shares one connection to it, which closes
+with the last viewer. Cameras go through this server in every stream mode, so playlists never hold
+their passwords. This server must be able to reach the camera (usually port 554), and ffmpeg must be
+installed (see [Light streams](#light-streams-multi-view)). In a password, write special characters
+as their % codes (`@` is `%40`, `#` is `%23`). A player must be able to decode what the camera sends:
+for H.265 cameras, use the H.264 (often the "sub") stream if a player shows no picture. Settings
+backups don't include uploaded playlists, so keep the file.
+
 ### HDHomeRun tuners
 
 Choose **HDHomeRun** when adding a source and enter the box's IP address. Give the box a DHCP
@@ -812,7 +832,7 @@ The layout of `src/`:
 | `epgmatch.js`, `filters.js` | Guide matching, category/channel rules, name cleanup |
 | `outputs/` | M3U, XMLTV and Xtream Codes output (live, movies and series) |
 | `stream.js`, `streams.js`, `viewers.js` | Redirect and proxy streaming, shared connections and limits, who is watching |
-| `light.js` | Light streams (ffmpeg) |
+| `light.js`, `rtsp.js` | Light streams and RTSP cameras (ffmpeg) |
 | `backup.js`, `autobackup.js`, `db.js`, `jobs.js` | Settings export/import, daily backups, schema, refresh scheduler |
 | `alerts.js`, `updates.js`, `webupdate.js`, `version.js` | Alerts, update check, Update now, running version |
 

@@ -13,6 +13,8 @@ const MAX_REDIRECTS = 5;
 // Credentials live in query strings for most providers; keep them out of logs and errors.
 export function redact(url) {
   return String(url)
+    .replace(/(rtsps?:\/\/)\S*@/gi, '$1***@')
+    .replace(/(:\/\/)[^/\s@]+@/g, '$1***@')
     .replace(/(username|password|user|pass|token|deviceauth)=([^&]+)/gi, '$1=***')
     .replace(/\/(live|movie|series)\/[^/]+\/[^/]+\//i, '/$1/***/***/');
 }

@@ -15,6 +15,18 @@ if (args.includes('-version')) {
   } else {
     process.stdout.write('frame=240\nspeed=3.50x\nprogress=end\n');
   }
+} else if (args.includes('-rtsp_transport')) {
+  // A camera: the link's path says how it behaves.
+  const url = args[args.indexOf('-i') + 1];
+  if (url.endsWith('/denied')) {
+    process.stderr.write(`[rtsp @ 0x1] method DESCRIBE failed: 401 Unauthorized\nError opening input file ${url}.\n`);
+    process.exitCode = 1;
+  } else if (url.endsWith('/broken')) {
+    process.stderr.write(`Error opening input file ${url}.\n`);
+    process.exitCode = 1;
+  } else {
+    setInterval(() => process.stdout.write('CAMERA;'), 20);
+  }
 } else if (process.env.FAKE_FFMPEG_NOREAD) {
   // An encoder buried under a burst: it never reads its input (until it is stopped).
   process.stdout.write(`LIGHT[${args[args.indexOf('-c:v') + 1]}];`);

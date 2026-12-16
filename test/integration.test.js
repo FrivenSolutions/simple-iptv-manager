@@ -1851,6 +1851,59 @@ test('reconnect test mode: a stalled or ended provider connection is reopened wh
   }
 });
 
+test('RTSP cameras: played through ffmpeg in every mode, shared, stopped after the last viewer, password kept private', async () => {
+  const { light, streams } = app.ctx;
+  const saved = [light.cmd, app.ctx.log];
+  const logs = [];
+  light.cmd = [process.execPath, fileURLToPath(new URL('./fake-ffmpeg.mjs', import.meta.url))];
+  app.ctx.log = (m) => logs.push(m);
+  const until = async (cond, what, ms = 8000) => {
+    for (const end = Date.now() + ms; Date.now() < end && !(await cond());) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(await cond(), what);
+  };
+  const src = (await api('POST', '/api/sources', { name: 'Cameras', type: 'm3u' })).data;
+  const cam = (name, p) => `#EXTINF:-1 group-title="Cameras",${name}\nrtsp://admin:s3cret@192.0.2.1:554/${p}\n`;
+  await fetch(`${base}/api/sources/${src.id}/upload?kind=m3u`, {
+    method: 'POST', headers: { cookie, 'x-requested-with': 'fetch' },
+    body: `#EXTM3U\n${cam('Driveway', 'h264Preview_01_main')}${cam('Denied', 'denied')}${cam('Broken', 'broken')}`,
+  });
+  await app.ctx.jobs.idle();
+  const o = (await api('POST', '/api/outputs', { name: 'Cams' })).data;
+  const hubs = () => [...streams.hubs.values()].filter((h) => h.ch.source_id === src.id).length;
+  try {
+    for (const mode of ['direct', 'redirect', 'proxy']) {
+      await api('PUT', `/api/outputs/${o.id}`, { stream_mode: mode, include_all: true, source_ids: [src.id], rules: [] });
+      const text = await (await fetch(`${base}/o/${o.token}/playlist.m3u`)).text();
+      assert.ok(text.includes(',Driveway') && !/rtsp:|s3cret/.test(text), `${mode}: ${text}`);
+      const url = text.split('\n')[text.split('\n').findIndex((l) => l.endsWith(',Driveway')) + 1];
+      const [a, b] = await Promise.all([fetch(url, { redirect: 'manual' }), fetch(url, { redirect: 'manual' })]);
+      assert.deepEqual([a.status, a.headers.get('content-type')], [200, 'video/mp2t'], mode);
+      const [ra, rb] = [a.body.getReader(), b.body.getReader()];
+      assert.match(Buffer.from((await ra.read()).value).toString(), /^CAMERA;/);
+      assert.match(Buffer.from((await rb.read()).value).toString(), /^CAMERA;/);
+      assert.equal(hubs(), 1, 'one ffmpeg for both');
+      await ra.cancel();
+      await rb.cancel();
+      await until(() => hubs() === 0, 'stopped with the last viewer');
+    }
+    const text = await (await fetch(`${base}/o/${o.token}/playlist.m3u`)).text();
+    const status = async (name) => (await fetch(text.split('\n')[text.split('\n').findIndex((l) => l.endsWith(`,${name}`)) + 1])).status;
+    assert.equal(await status('Denied'), 502);
+    assert.equal(await status('Broken'), 502);
+    light.cmd = ['/nonexistent/ffmpeg'];
+    assert.equal(await status('Driveway'), 502);
+    const all = logs.join('\n');
+    assert.match(all, /Stream "Denied": the camera refused the username or password/);
+    assert.match(all, /Stream "Broken": couldn't open the camera \(Error opening input file rtsp:\/\/\*\*\*@192/);
+    assert.match(all, /Stream "Driveway": cameras need ffmpeg/);
+    assert.ok(!all.includes('s3cret'), all);
+  } finally {
+    [light.cmd, app.ctx.log] = saved;
+    await api('DELETE', `/api/outputs/${o.id}`);
+    await api('DELETE', `/api/sources/${src.id}`);
+  }
+});
+
 test('a light-stream encoder buried under a burst skips ahead to live instead of stopping; a dropped viewer is logged once', async () => {
   const o = (await api('POST', '/api/outputs', { name: 'Skip' })).data;
   await api('PUT', `/api/outputs/${o.id}`, { stream_mode: 'proxy', light_enabled: true, source_ids: [xcId], rules: [{ action: 'include', op: 'equals', value: 'us| checks' }] });

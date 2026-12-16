@@ -4,6 +4,7 @@
 // Direct and Redirect outputs hand the provider's URL to the player, so they can't be counted.
 import { Readable } from 'node:stream';
 import { DEFAULT_UA } from './fetch.js';
+import { isRtsp, openRtsp } from './rtsp.js';
 import { TsProbe } from './tsprobe.js';
 
 // The codecs are read from the first this-many bytes of a stream at most (the tables repeat
@@ -92,6 +93,7 @@ const isHls = (ct, url) => /mpegurl/i.test(ct) || /\.m3u8$/i.test(new URL(url).p
  * with what it usually means.
  */
 export function refusalReason(err, status) {
+  if (err?.reason) return err.reason; // a camera (rtsp.js)
   if (err) return `couldn't reach the provider (${err.cause?.code || err.code || err.message})`;
   const hint = status === 401 || status === 403 ? 'access refused: user agent, IP lock or account?'
     : status === 404 ? 'no such stream at the provider'
@@ -214,16 +216,21 @@ class Hub {
       this.close();
       return text == null ? { status: 502 } : { hls: text, url: up.url };
     }
-    this.run(up.body);
+    // A camera's first video is here already: let those who asked join before it is read, or the
+    // stream would look abandoned and close.
+    if (isRtsp(url)) setImmediate(() => this.run(up.body));
+    else this.run(up.body);
     return { ts: ct || 'video/mp2t' };
   }
 
   /** A request to the provider for this stream, abortable on its own (a reconnect) or with the hub. */
   request() {
     this.upAc = new AbortController();
+    const signal = AbortSignal.any([this.ac.signal, this.upAc.signal]);
+    if (isRtsp(this.url)) return openRtsp(this.streams.ctx.light.cmd, this.url, signal);
     return fetch(this.url, {
       headers: { 'user-agent': this.ch.user_agent || DEFAULT_UA },
-      signal: AbortSignal.any([this.ac.signal, this.upAc.signal]),
+      signal,
       redirect: 'follow',
     });
   }
@@ -355,7 +362,7 @@ class Hub {
       }
     }, this.streams.watchdogMs);
     try {
-      for await (const chunk of Readable.fromWeb(body)) {
+      for await (const chunk of isRtsp(this.url) ? body : Readable.fromWeb(body)) {
         // Clients attach as soon as the response starts; by the first chunk, none left means
         // everyone who asked has gone.
         if (!this.clients.size && !this.holds) break;

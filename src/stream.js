@@ -4,6 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import { DEFAULT_UA } from './fetch.js';
 import { refusalReason } from './streams.js';
 import { serveLight } from './light.js';
+import { isRtsp } from './rtsp.js';
 
 /** Upstream URL for a channel, honoring the extension a client asked for on XC sources. */
 export function upstreamUrl(ch, ext) {
@@ -188,7 +189,8 @@ export async function serveChannel(ctx, res, output, ch, ext, viewer = null) {
   const url = upstreamUrl(ch, ext);
   // An HLS request stays HLS (players asking for .m3u8 get the playlist); MPEG-TS can be converted.
   if (output.convert_mode && output.convert_mode !== 'off' && ext !== 'm3u8') return serveConverted(ctx, res, output, ch, url, viewer);
-  if (output.stream_mode === 'proxy') return proxy(ctx, res, url, output, ch, viewer);
+  // Cameras always go through here: players can't open them, and the link holds the password.
+  if (output.stream_mode === 'proxy' || isRtsp(url)) return proxy(ctx, res, url, output, ch, viewer);
   if (viewer) ctx.viewers.redirect(viewer);
   res.writeHead(302, { location: url, 'cache-control': 'no-cache' }).end();
 }

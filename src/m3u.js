@@ -78,5 +78,6 @@ export async function parseM3UFile(file) {
 const VOD_EXT = /\.(mp4|mkv|avi|mov|m4v|wmv|flv|mpg|mpeg)(\?|$)/i;
 
 export function isVod(url) {
+  if (/^rtsps?:/i.test(url)) return false; // a camera, whatever its path looks like
   return /\/(movie|movies|series)\//i.test(url) || VOD_EXT.test(url);
 }
