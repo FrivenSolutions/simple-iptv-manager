@@ -188,10 +188,11 @@ function sortPicker(label, value, options, onchange) {
     h('select', { onchange: (e) => onchange(e.target.value) }, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l))));
 }
 
-// Rows arranged by hand: drag by the ⠿ handle, or ↑/↓ (phones have no drag). Rows only move within
-// their group. drop(draggedId) puts the dragged row just before this one.
+// Rows arranged by hand: drag by the ⠿ handle (hidden on touch screens, where it only scrolls the
+// page), or the buttons: one step, or all the way to the top or bottom. Rows only move within their
+// group. drop(draggedId) puts the dragged row just before this one.
 let draggedRow = null;
-function movable(el, { id, group, up, down, drop }) {
+function movable(el, { id, group, up, down, top, bottom, drop }) {
   const clear = () => document.querySelectorAll('.row-drop').forEach((x) => x.classList.remove('row-drop'));
   el.addEventListener('dragstart', (e) => {
     draggedRow = { id, group };
@@ -217,7 +218,7 @@ function movable(el, { id, group, up, down, drop }) {
     drop(draggedRow.id);
   });
   // Inside a channel's label: a click here mustn't tick its box.
-  const button = (text, title, fn) => h('button', { class: 'icon-btn', type: 'button', title, disabled: !fn, onclick: (e) => { e.preventDefault(); fn(); } }, text);
+  const button = (text, title, fn, cls = '') => h('button', { class: `icon-btn ${cls}`, type: 'button', title, 'aria-label': title, disabled: !fn, onclick: (e) => { e.preventDefault(); fn(); } }, h('span', null, text));
   el.prepend(h('span', { class: 'move-tools', onclick: (e) => e.preventDefault() },
     h('span', {
       class: 'drag-handle',
@@ -225,8 +226,10 @@ function movable(el, { id, group, up, down, drop }) {
       onmousedown: () => { el.draggable = true; },
       onmouseup: () => { el.draggable = false; },
     }, '⠿'),
+    button('↑', 'Move to top', top, 'to-top'),
     button('↑', 'Move up', up),
-    button('↓', 'Move down', down)));
+    button('↓', 'Move down', down),
+    button('↓', 'Move to bottom', bottom, 'to-bottom')));
   return el;
 }
 
@@ -451,7 +454,7 @@ function ruleGroups({ rules, subject, fields, commit, onAdd, newRule, off = fals
         ? ` ${subject} matching any of these`
         : ` ${subject} matching any of these. Exclusions always win.`)),
     list.map(row),
-    list.length ? null : h('p', { class: 'meta rule-empty' }, `No ${action} rules${off ? '' : '. Add one, or drag a rule here.'}`),
+    list.length ? null : h('p', { class: 'meta rule-empty' }, `No ${action} rules${off ? '' : '. Add one'}`, off ? null : h('span', { class: 'drag-only' }, ', or drag a rule here'), off ? null : '.'),
     h('button', {
       class: 'btn small',
       disabled: off,
@@ -1278,7 +1281,7 @@ async function outputEditor(main, id) {
     const draw = () => fill(box,
       sortPicker('Sort categories', o.cat_sort, [['provider', 'Provider order'], ['name', 'Name'], ['custom', 'Custom']], (v) => resort({ cat_sort: v })),
       withChannels ? sortPicker('Sort channels', o.ch_sort, [['provider', 'Provider order'], ['name', 'Name'], ['custom', 'Custom']], (v) => resort({ ch_sort: v })) : null,
-      h('span', { class: 'hint' }, o.cat_sort === 'custom' || (withChannels && o.ch_sort === 'custom') ? 'Drag ⠿ or use ↑ ↓ to arrange. ' : '',
+      h('span', { class: 'hint' }, o.cat_sort === 'custom' || (withChannels && o.ch_sort === 'custom') ? [h('span', { class: 'drag-only' }, 'Drag ⠿ or use the arrows to arrange. '), h('span', { class: 'touch-only' }, 'Use the arrows to arrange. ')] : null,
         'Names are the ones players see. This is the order of the published playlist.'));
     sortBars.push(draw);
     draw();
@@ -1289,7 +1292,7 @@ async function outputEditor(main, id) {
   // A combined group (live categories sharing a name) moves as one.
   const arrangeCategory = (row, c, list, shown, redraw) => {
     const lead = (x) => x.group_lead ?? x.id;
-    const srcOf = (x) => list.find((y) => y.id === lead(x))?.source_id ?? x.source_id;
+    const srcOf = (x) => (lead(x) === x.id ? x.source_id : list.find((y) => y.id === lead(x))?.source_id ?? x.source_id);
     const i = shown.indexOf(c);
     const save = () => attempt(() => api('PUT', `/api/outputs/${id}/category-order`, { ids: list.map((x) => x.id) }));
     const before = (movedId, target) => {
@@ -1301,6 +1304,19 @@ async function outputEditor(main, id) {
       redraw();
       save();
     };
+    // All the way within its source, past rows out of sight too.
+    const toEnd = (bottom) => {
+      const moving = list.filter((x) => lead(x) === lead(c));
+      const rest = list.filter((x) => lead(x) !== lead(c));
+      const src = srcOf(c);
+      const inSrc = (x) => srcOf(x) === src;
+      const at = bottom ? rest.findLastIndex(inSrc) + 1 : rest.findIndex(inSrc);
+      rest.splice(at, 0, ...moving);
+      list.splice(0, list.length, ...rest);
+      redraw();
+      save();
+    };
+    const peers = list.filter((x) => srcOf(x) === srcOf(c));
     let prev = i - 1;
     while (prev >= 0 && lead(shown[prev]) === lead(c)) prev--;
     let next = i + 1;
@@ -1311,6 +1327,8 @@ async function outputEditor(main, id) {
       group: `cat${srcOf(c)}`,
       up: same(shown[prev]) ? () => before(c.id, shown[prev]) : null,
       down: same(shown[next]) ? () => before(shown[next].id, c) : null,
+      top: lead(peers[0]) !== lead(c) ? () => toEnd(false) : null,
+      bottom: lead(peers.at(-1)) !== lead(c) ? () => toEnd(true) : null,
       drop: (movedId) => before(movedId, c),
     });
   };
@@ -1432,7 +1450,7 @@ async function outputEditor(main, id) {
   const rulesCard = foldCard('rules', 'Filter rules', () => ruleCount(draft.rules),
     h('p', { class: 'hint' }, 'Rules run against the provider\'s category names on every refresh, so new categories that match are added automatically. ',
       'A category is kept when it matches any Include rule and no Exclude rule. Picking a category by hand below always wins. ',
-      'Drag rules (⠿) to arrange them; the order is only for your own organization.'),
+      h('span', { class: 'drag-only' }, 'Drag rules (⠿) to arrange them; the order is only for your own organization.')),
     rulesBox,
     h('label', { class: 'check' }, includeAll, ' When a source has no Include rules, include all of its categories'));
 
@@ -1757,10 +1775,12 @@ async function outputEditor(main, id) {
     // Arranged by hand: one column, so the order is plain to see.
     const custom = data.sort_mode === 'custom';
     const shownChans = chans.filter((ch) => !p.hideOut || ch.included);
+    // target: the channel it goes in front of, or null for the end of the list.
     const moveBefore = (movedId, target) => {
       const moved = chans.find((x) => x.id === movedId);
+      if (moved === target) return;
       chans.splice(chans.indexOf(moved), 1);
-      chans.splice(chans.indexOf(target), 0, moved);
+      chans.splice(target ? chans.indexOf(target) : chans.length, 0, moved);
       renderPanel(c, p, data);
       attempt(() => api('PUT', `/api/outputs/${id}/categories/${c.id}/channel-order`, { ids: chans.map((x) => x.id) }));
     };
@@ -1911,6 +1931,8 @@ async function outputEditor(main, id) {
               group: `ch${c.id}`,
               up: i > 0 ? () => moveBefore(ch.id, shownChans[i - 1]) : null,
               down: i < shownChans.length - 1 ? () => moveBefore(shownChans[i + 1].id, ch) : null,
+              top: i > 0 ? () => moveBefore(ch.id, chans[0]) : null,
+              bottom: i < shownChans.length - 1 ? () => moveBefore(ch.id, null) : null,
               drop: (movedId) => moveBefore(movedId, ch),
             });
           }

@@ -279,7 +279,8 @@ Each output has its own order, and it's the order players get in the playlist, t
 Xtream Codes login. Above the category list:
 
 - **Sort categories** puts the categories of each source in provider order, by name, or in a
-  **Custom** order you arrange with the ⠿ handle or the ↑/↓ buttons. Sources stay in their own
+  **Custom** order you arrange with the ⠿ handle or the arrow buttons, which move a row one step or
+  all the way to the top or bottom. (Touch screens have only the buttons.) Sources stay in their own
   groups, in the order they're listed on the output (a category combined into another source's
   group goes with that group).
 - **Sort channels** does the same for the channels of every category. Channels stay inside their
@@ -287,7 +288,8 @@ Xtream Codes login. Above the category list:
 
 Expand a category to give it its own **Sort**, which overrides **Sort channels** for that category.
 A custom channel list shows as one column. Custom starts from the order on screen, and with
-**Hide excluded** on or a search in the box, a move goes past the next row you can see. Anything
+**Hide excluded** on or a search in the box, an ↑/↓ move goes past the next row you can see.
+To top and to bottom always go to the ends of the full list. Anything
 the provider adds later goes to the end, flagged **new**, and nothing else moves.
 
 Sorting by name uses the names players see, after name cleanup and with any source prefix or
@@ -317,7 +319,7 @@ For each category in an output:
    default, so the category stays out.
 
 Rules are shown in an **Include** box and an **Exclude** box. You can arrange them by dragging
-the ⠿ handle, or with the ↑/↓ buttons. To turn an include rule into an exclude rule or back, drag
+the ⠿ handle, or with the ↑/↓ buttons (on touch screens, only the buttons). To turn an include rule into an exclude rule or back, drag
 it into the other box or press ⇄. Channel rules work the same way. The order within a box is only
 for your own organization: any matching include counts, and an exclude match always wins.
 

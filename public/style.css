@@ -308,6 +308,18 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; backgr
 .move-tools { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .move-tools .icon-btn { padding: 0 4px; }
 .move-tools .icon-btn:disabled { opacity: .3; cursor: default; }
+/* To top / to bottom: an arrow against a bar. */
+.move-tools .icon-btn span { display: inline-block; line-height: 1; border: 0 solid currentColor; }
+.move-tools .to-top span { border-top-width: 2px; }
+.move-tools .to-bottom span { border-bottom-width: 2px; }
+/* Touch screens: a drag only scrolls the page, so no handles, and slightly larger buttons. */
+.touch-only { display: none; }
+@media (pointer: coarse) {
+  .drag-handle, .drag-only { display: none; }
+  .touch-only { display: inline; }
+  .move-tools { gap: 0; }
+  .move-tools .icon-btn { min-width: 28px; min-height: 26px; padding: 0; }
+}
 .row-dragging { opacity: .45; }
 .row-drop { box-shadow: 0 -3px 0 var(--accent); }
 .fold-head { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -410,6 +422,16 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; backgr
   /* An expanded category: no indent, one column of channels or titles. */
   .ch-panel { padding: 10px 12px 12px; }
   .ch-box { grid-template-columns: minmax(0, 1fr); }
+  /* Arranging by hand: the arrows sit at the end of the second line, so names keep the full width. */
+  .cat-row .move-tools { order: 1; }
+  .cat-row:has(.move-tools) .segmented { flex: 1 1 calc(100% - 130px); margin-left: 0; }
+  .cat-row:has(.move-tools) .segmented button { padding-left: 4px; padding-right: 4px; }
+  /* Fills the first line, so the buttons always start the second. */
+  .cat-row:has(.move-tools) .cat-name { flex: 1 1 calc(100% - 100px); }
+  .ch-box.one-col .ch-row:has(.move-tools) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .ch-row:has(.move-tools) .ch-name { grid-column: 2 / 4; font-size: 14px; }
+  .ch-box.one-col .ch-row:has(.move-tools) .ch-details { grid-column: 2; grid-row: 2; }
+  .ch-row .move-tools { grid-column: 3; grid-row: 2; }
 }
 @media (max-width: 1100px) {
   .editor { grid-template-columns: 1fr; }
