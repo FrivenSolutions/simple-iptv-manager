@@ -132,7 +132,7 @@ function startUpstream() {
     if (u.pathname === '/player_api.php') {
       if (u.searchParams.get('username') !== 'xu' || u.searchParams.get('password') !== 'xp') return json({ user_info: { auth: 0 } });
       const action = u.searchParams.get('action');
-      if (!action) return json({ user_info: { auth: 1, status: 'Active', exp_date: String(xcAccount.exp), max_connections: '2' }, server_info: {} });
+      if (!action) return json({ user_info: { auth: 1, status: 'Active', exp_date: String(xcAccount.exp), max_connections: '2' }, server_info: xcAccount.server || {} });
       if (action === 'get_live_categories') return json(xcCats);
       if (action === 'get_live_streams') return json(xcStreams);
       if (action === 'get_vod_categories') return json(vodData.movieCats);
@@ -204,8 +204,9 @@ function startUpstream() {
       });
       return;
     }
-    // Movie and episode files, with Range support like a real server.
-    const vodFile = /^\/(movie|series)\/xu\/xp\/(\d+)\.(\w+)$/.exec(u.pathname);
+    // Movie and episode files, with Range support like a real server. Catch-up is a file too.
+    const past = /^\/timeshift\/xu\/xp\/(\d+)\/([\d:-]+)\/(\d+)\.ts$/.exec(u.pathname);
+    const vodFile = past ? [u.pathname, 'past', `${past[3]}@${past[2]}+${past[1]}`] : /^\/(movie|series)\/xu\/xp\/(\d+)\.(\w+)$/.exec(u.pathname);
     if (vodFile) {
       const body = Buffer.from(`${vodFile[1].toUpperCase()}-${vodFile[2]}-`.padEnd(100, '.'));
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
@@ -2604,6 +2605,91 @@ test('movies and series: loaded when a source includes them, filtered per output
   src = await setSource(m3uId, { live_only: true });
   assert.deepEqual([src.counts.movies, src.counts.series], [0, 0]);
   await api('DELETE', `/api/outputs/${o.id}`);
+});
+
+test('catch-up: marked and listed for channels the provider keeps, played through both logins and the playlist', async () => {
+  const q = (action, extra = '') => fetch(`${base}/player_api.php?username=past&password=pw&action=${action}${extra}`).then((r) => r.json());
+  const refresh = async () => {
+    await api('POST', `/api/sources/${xcId}/refresh`);
+    await app.ctx.jobs.idle();
+  };
+  // Two days kept on one channel, by a provider whose clock runs an hour ahead of UTC.
+  Object.assign(xcStreams[0], { tv_archive: 1, tv_archive_duration: '2' });
+  const clock = Date.now();
+  xcAccount.server = { timestamp_now: Math.floor(clock / 1000), time_now: new Date(clock + 3600_000).toISOString().slice(0, 19).replace('T', ' ') };
+  const events = eventGuide.length;
+  eventGuide.push(
+    { id: 'newsnet.us', title: 'Yesterday', fromH: -30, toH: -29 },
+    { id: 'newsnet.us', title: 'Too old', fromH: -60, toH: -59 },
+    { id: 'arena.uk', title: 'No archive', fromH: -30, toH: -29 },
+  );
+  await refresh();
+  const o = (await api('POST', '/api/outputs', { name: 'Past' })).data;
+  await api('PUT', `/api/outputs/${o.id}`, { source_ids: [xcId], include_all: true, stream_mode: 'proxy', xc_enabled: true, xc_username: 'past', xc_password: 'pw' });
+
+  const streams = await q('get_live_streams');
+  const news = streams.find((s) => s.epg_channel_id === 'newsnet.us');
+  const arena = streams.find((s) => s.epg_channel_id === 'arena.uk');
+  assert.deepEqual([news.tv_archive, news.tv_archive_duration, arena.tv_archive, arena.tv_archive_duration], [1, 2, 0, 0]);
+  const listed = async (s) => (await q('get_simple_data_table', `&stream_id=${s.stream_id}`)).epg_listings
+    .map((l) => [Buffer.from(l.title, 'base64').toString(), l.has_archive, Number(l.start_timestamp)]);
+  const titles = async (s, archived) => (await listed(s)).filter((l) => l[1] === archived).map((l) => l[0]);
+  assert.deepEqual(await titles(news, 1), ['Yesterday', 'NewsNet show -1']);
+  assert.ok((await titles(news, 0)).includes('NewsNet show 0'), 'what is on now is listed, not archived yet');
+  assert.deepEqual(await titles(arena, 1), []);
+  assert.ok(!(await listed(arena)).some((l) => l[0] === 'No archive'));
+  const short = (await q('get_short_epg', `&stream_id=${news.stream_id}`)).epg_listings;
+  assert.equal(Buffer.from(short[0].title, 'base64').toString(), 'NewsNet show 0', 'the short guide still starts now');
+
+  // The provider drops yesterday from its guide: kept here, as its recording is still there.
+  eventGuide.splice(events);
+  await refresh();
+  await refresh();
+  assert.deepEqual(await titles(news, 1), ['Yesterday', 'NewsNet show -1'], 'kept once');
+  const xml = await (await fetch(`${base}/o/${o.token}/epg.xml`)).text();
+  assert.match(xml, />Yesterday</);
+  assert.ok(!xml.includes('Too old') && !xml.includes('No archive'));
+
+  // Players send the start in this server's time (UTC); the provider gets its own.
+  const start = (await listed(news)).find((l) => l[0] === 'Yesterday')[2];
+  const at = (ts) => new Date(ts * 1000).toISOString().slice(0, 16).replace('T', ':').replace(/(\d\d):(\d\d)$/, '$1-$2');
+  const body = `PAST-${xcStreams[0].stream_id}@${at(start + 3600)}+62-`.padEnd(100, '.');
+  const shift = `${base}/timeshift/past/pw/62/${at(start)}/${news.stream_id}.ts`;
+  const full = await fetch(shift);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-length'), '100');
+  assert.equal(await full.text(), body);
+  const seek = await fetch(shift, { headers: { range: 'bytes=5-7' } });
+  assert.deepEqual([seek.status, seek.headers.get('content-range'), await seek.text()], [206, 'bytes 5-7/100', body.slice(5, 8)]);
+  assert.equal(await (await fetch(`${base}/streaming/timeshift.php?username=past&password=pw&stream=${news.stream_id}&start=${at(start)}&duration=62`)).text(), body);
+  const seen = (await api('GET', '/api/viewers')).data;
+  assert.match(JSON.stringify(seen), /catch-up: Yesterday/);
+
+  // Both playlists say where to ask, with their own login.
+  for (const url of [`${base}/o/${o.token}/playlist.m3u`, `${base}/get.php?username=past&password=pw&type=m3u_plus`]) {
+    const m3u = await (await fetch(url)).text();
+    assert.equal(m3u.match(/catchup="default" catchup-days="2"/g).length, 1);
+    assert.ok(!m3u.includes('xu/xp'));
+    const link = /catchup-source="([^"]+)"/.exec(m3u)[1].replace('{utc}', start).replace('{duration}', 62 * 60);
+    assert.equal(await (await fetch(link)).text(), body);
+  }
+
+  // Refused: no archive, a wrong login, no such time, the future.
+  assert.equal((await fetch(shift.replace(`/${news.stream_id}.ts`, `/${arena.stream_id}.ts`))).status, 404);
+  assert.equal((await fetch(shift.replace('/pw/', '/no/'))).status, 401);
+  assert.equal((await fetch(shift.replace(at(start), 'yesterday'))).status, 400);
+  assert.equal((await fetch(shift.replace(at(start), at(clock / 1000 + 7200)))).status, 400);
+
+  // Redirect: the player goes to the provider.
+  await api('PUT', `/api/outputs/${o.id}`, { stream_mode: 'redirect' });
+  const r = await fetch(shift, { redirect: 'manual' });
+  assert.deepEqual([r.status, r.headers.get('location')], [302, `${up}/timeshift/xu/xp/62/${at(start + 3600)}/${xcStreams[0].stream_id}.ts`]);
+
+  await api('DELETE', `/api/outputs/${o.id}`);
+  delete xcStreams[0].tv_archive;
+  delete xcStreams[0].tv_archive_duration;
+  delete xcAccount.server;
+  await refresh();
 });
 
 test('duplicating an output copies everything but its URLs and Xtream Codes login', async () => {

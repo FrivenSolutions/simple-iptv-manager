@@ -7,6 +7,7 @@ import { parseXmltv, parseXmltvTime } from './xmltv.js';
 import { matchChannels } from './epgmatch.js';
 import { loadHdhrLineup, buildHdhrGuide } from './hdhomerun.js';
 import { now } from './db.js';
+import { archiveDays, archiveGuides, clockOffset, keepPastListings } from './catchup.js';
 import { loadXcVod, m3uVod, applyVod, clearVod, yieldToLoop } from './vod.js';
 
 const PROGRAMME_PAST_S = 6 * 3600;
@@ -56,8 +57,10 @@ async function loadXc(ctx, src) {
   }
 
   const ext = src.xc_stream_ext === 'm3u8' ? 'm3u8' : 'ts';
+  const offset = clockOffset(info.server_info);
   const items = streams.map((s) => {
     const catId = String(s.category_id ?? (Array.isArray(s.category_ids) ? s.category_ids[0] : '') ?? '');
+    const days = archiveDays(s);
     return {
       key: `xc:${s.stream_id}`,
       name: String(s.name ?? '').trim() || `Stream ${s.stream_id}`,
@@ -68,7 +71,7 @@ async function loadXc(ctx, src) {
       url: `${base}/live/${u}/${p}/${s.stream_id}.${ext}`,
       chno: s.num != null ? String(s.num) : null,
       xcStreamId: String(s.stream_id),
-      extra: null,
+      extra: days ? JSON.stringify({ archive: { days, offset } }) : null,
     };
   });
 
@@ -256,7 +259,7 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
   });
 
   const chans = db.all(
-    'SELECT id, name, tvg_id, tvg_name, custom_name, custom_epg_id FROM channels WHERE source_id = ? AND active = 1',
+    'SELECT id, name, tvg_id, tvg_name, custom_name, custom_epg_id, extra FROM channels WHERE source_id = ? AND active = 1',
     [src.id],
   );
   const matches = matchChannels(chans, [...epgChans.values()]);
@@ -266,6 +269,9 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
   // Pass 2: programs for matched channels only, inside a rolling time window.
   const t = now();
   const minTs = t - PROGRAMME_PAST_S;
+  // Channels with catch-up keep the listings of what can still be watched.
+  const guideOf = (ch) => ch.custom_epg_id || matches.get(ch.id)?.epgId;
+  let past = archiveGuides(chans, guideOf);
   const maxTs = t + guideDaysKept(db, src.id) * 86400;
   const ownerFile = new Map(); // first file to supply a channel's programs wins
   let count = 0;
@@ -298,6 +304,7 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
       if (!m.epgId) continue;
       matches.set(id, m);
       needed.add(m.epgId);
+      past = archiveGuides(chans, guideOf);
     }
   };
   for (let fi = 0; fi < files.length; fi++) {
@@ -311,7 +318,7 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
         const s = parseXmltvTime(p.start);
         if (s == null) return;
         const e = parseXmltvTime(p.stop) ?? s + 3600;
-        if (e < minTs || s > maxTs) return;
+        if (s > maxTs || (e < minTs && !(s >= t - (past.get(p.channel) || 0)))) return;
         batch.push([src.id, gen, p.channel, s, e, p.start, p.stop, p.xml]);
         count++;
         if (batch.length >= BATCH) flush();
@@ -319,6 +326,7 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
     });
   }
   flush();
+  keepPastListings(db, src.id, src.epg_gen, gen, past, t);
 
   db.tx(() => {
     for (const [id, m] of matches) db.run('UPDATE channels SET epg_id = ?, epg_match = ? WHERE id = ?', [m.epgId, m.how, id]);

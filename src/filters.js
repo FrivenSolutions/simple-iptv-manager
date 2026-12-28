@@ -1,4 +1,5 @@
 // Category filtering and channel selection for an output profile.
+import { readArchive } from './catchup.js';
 import { parseJellyfin } from './outputs/epg.js';
 import { firstText } from './xmltv.js';
 
@@ -535,6 +536,7 @@ export function selectChannels(db, output) {
       chno: num != null ? String(num++) : ch.custom_chno || ch.chno || '',
       url: ch.url,
       opts: extra?.opts || [],
+      archive: readArchive(extra), // catch-up: { days, offset }, or null
       user_agent: src.user_agent,
       xc_stream_id: ch.xc_stream_id,
       source_type: src.type,

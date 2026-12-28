@@ -56,6 +56,8 @@ embedded SQLite database and a few small dependencies.
   guide has run out.
 - **Movies and series** (optional) through an output's Xtream Codes login, picked with the same
   kind of rules on their own tabs.
+- **Catch-up:** programs from the last few days, on channels whose provider keeps them (see
+  [Catch-up](#catch-up)).
 - **Convert for playback** (optional, per output): channels in MPEG-2 video or Dolby sound go out
   as H.264 + AAC, made once on the server, for recorders, browsers and phones.
 - **Light streams** (optional, per output): a 720p copy of each channel made with ffmpeg while it's
@@ -605,6 +607,25 @@ them. The M3U playlist and the XMLTV guide stay live TV only.
 Playback follows the output's stream mode. Direct and Redirect send the player to the provider.
 Proxy relays the video, seeking included, and counts each title that is playing against the
 source's **Streams at once** limit.
+
+### Catch-up
+
+Some providers record some of their channels, so a player can start a program that has already
+aired. When an Xtream Codes source says a channel has this, outputs offer it on their own; there is
+nothing to turn on.
+
+- **Xtream Codes login:** the channel is marked as having an archive, its list of programs goes back
+  as many days as the provider keeps, and players' usual catch-up links work.
+- **M3U playlist:** the channel gets `catchup`, `catchup-days` and `catchup-source` attributes. The
+  player has to support them.
+- **Guide:** listings for these channels go back just as far. If the provider's own guide is
+  shorter, earlier listings are kept from one refresh to the next, so the list fills up over the
+  first days.
+
+Direct and Redirect send the player to the provider for the video. Proxy relays it, seeking
+included, and counts each program playing against the source's connection limit, apart from anyone
+watching the channel live. Past programs go out as the provider sends them: **Convert for playback**
+and light streams don't apply. Catch-up attributes in M3U sources aren't read.
 
 ### Light streams (multi-view)
 

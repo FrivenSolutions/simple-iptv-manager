@@ -24,7 +24,19 @@ export function lightUrl(base, output, ch) {
   return `${base}/light/${output.token}/${ch.id}.ts`;
 }
 
-export function buildM3U(output, channels, base, urlFor = (ch) => streamUrl(base, output, ch), lightFor = (ch) => lightUrl(base, output, ch)) {
+/**
+ * Where players ask for a channel's past programs; they fill in {utc} (its start, Unix time) and
+ * {duration} (seconds). Always this server, which redirects or relays as the output's mode says.
+ */
+export function catchupUrl(base, output, ch) {
+  return `${base}/catchup/${output.token}/${ch.id}.ts?utc={utc}&duration={duration}`;
+}
+
+export function buildM3U(output, channels, base, {
+  urlFor = (ch) => streamUrl(base, output, ch),
+  lightFor = (ch) => lightUrl(base, output, ch),
+  catchupFor = (ch) => catchupUrl(base, output, ch),
+} = {}) {
   const epg = `${base}/o/${output.token}/epg.xml`;
   const out = [`#EXTM3U url-tvg="${epg}" x-tvg-url="${epg}"`];
   for (const ch of channels) {
@@ -32,6 +44,7 @@ export function buildM3U(output, channels, base, urlFor = (ch) => streamUrl(base
     if (ch.chno) line += ` tvg-chno="${attr(ch.chno)}"`;
     line += ` group-title="${attr(ch.group)}"`;
     if (output.light_enabled) line += ` tileiptv-light="${attr(lightFor(ch))}"`;
+    if (ch.archive) line += ` catchup="default" catchup-days="${ch.archive.days}" catchup-source="${attr(catchupFor(ch))}"`;
     line += `,${String(ch.name).replace(/[\r\n]+/g, ' ')}`;
     out.push(line);
     // Per-stream player options only make sense when the client talks to the provider itself.

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { vodCategoryList, vodStreams, seriesList, vodInfo, seriesInfo } from './xcvod.js';
 import { now } from '../db.js';
 import { firstText } from '../xmltv.js';
+import { archiveStart } from '../catchup.js';
 
 export { firstText };
 
@@ -91,20 +92,22 @@ function streamsOf(sel, categoryId) {
       category_id: String(ch.category_id),
       category_ids: [ch.category_id],
       custom_sid: '',
-      tv_archive: 0,
+      tv_archive: ch.archive ? 1 : 0,
       direct_source: '',
-      tv_archive_duration: 0,
+      tv_archive_duration: ch.archive?.days || 0,
     }));
 }
 
-function listings(db, ch, limit) {
+// from: the earliest end time listed (default: what is on now, and later).
+function listings(db, ch, limit, from = now()) {
   if (!ch?.epg_id) return [];
   const t = now();
+  const archived = archiveStart(ch, t);
   const rows = db.all(
     `SELECT start_ts, stop_ts, xml FROM programmes
       WHERE source_id = ? AND gen = ? AND channel = ? AND stop_ts > ?
       ORDER BY start_ts LIMIT ?`,
-    [ch.source_id, ch.epg_gen, ch.epg_id, t, limit],
+    [ch.source_id, ch.epg_gen, ch.epg_id, from, limit],
   );
   return rows.map((r, i) => ({
     id: String(i + 1),
@@ -118,7 +121,7 @@ function listings(db, ch, limit) {
     start_timestamp: String(r.start_ts),
     stop_timestamp: String(r.stop_ts),
     now_playing: r.start_ts <= t && r.stop_ts > t ? 1 : 0,
-    has_archive: 0,
+    has_archive: archived != null && r.stop_ts <= t && r.start_ts >= archived ? 1 : 0,
   }));
 }
 
@@ -153,7 +156,8 @@ export async function playerApi(db, output, sel, base, params, vod = null) {
     }
     case 'get_simple_data_table': {
       const ch = sel.byId.get(Number(params.get('stream_id')));
-      return { epg_listings: listings(db, ch, 1000) };
+      // With catch-up, the past programs too: players list what can be watched again from here.
+      return { epg_listings: listings(db, ch, 1000, (ch && archiveStart(ch, now())) ?? undefined) };
     }
     default:
       return [];

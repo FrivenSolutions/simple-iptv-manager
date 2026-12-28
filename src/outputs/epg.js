@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { finished } from 'node:stream/promises';
 import { escapeXml } from '../xmltv.js';
 import { now } from '../db.js';
+import { archiveStart } from '../catchup.js';
 
 // Jellyfin sorts guide programs into these sections by their XMLTV <category>;
 // the values match its default category lists (case-insensitive).
@@ -53,7 +54,11 @@ export async function writeEpg(db, output, channels, file) {
       for (const c of ch.jellyfin) set.add(c);
       tags.set(ch.tvg_id, set);
     }
-    if (guides.has(ch.tvg_id)) continue;
+    if (guides.has(ch.tvg_id)) {
+      // Shared with a channel that has a longer archive: list as far back as that one needs.
+      if ((ch.archive?.days || 0) > (guides.get(ch.tvg_id).archive?.days || 0)) guides.set(ch.tvg_id, ch);
+      continue;
+    }
     guides.set(ch.tvg_id, ch);
     let x = `<channel id="${escapeXml(ch.tvg_id)}"><display-name>${escapeXml(ch.name)}</display-name>`;
     if (ch.logo) x += `<icon src="${escapeXml(ch.logo)}"/>`;
@@ -67,7 +72,7 @@ export async function writeEpg(db, output, channels, file) {
       `SELECT start, stop, xml FROM programmes
         WHERE source_id = ? AND gen = ? AND channel = ? AND stop_ts > ? AND start_ts < ?
         ORDER BY start_ts`,
-      [ch.source_id, ch.epg_gen, ch.epg_id, t - 3600, until],
+      [ch.source_id, ch.epg_gen, ch.epg_id, archiveStart(ch, t) ?? t - 3600, until],
     );
     if (!rows.length) continue;
     const id = escapeXml(tvgId);

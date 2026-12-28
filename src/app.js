@@ -10,8 +10,9 @@ import { Router, HttpError, sendJson, sendText, baseUrl } from './http.js';
 import { checkSession, hashPassword, randomToken } from './auth.js';
 import { Jobs } from './jobs.js';
 import { registerApi } from './api.js';
+import { archiveTarget } from './catchup.js';
 import { loadOutput, selectChannels, evaluateCategories, nameCleaner, checkNameRules, parseNameRules, categoryAffixer } from './filters.js';
-import { buildM3U, streamUrl, streamExt, isDirect } from './outputs/m3u.js';
+import { buildM3U, streamExt, isDirect } from './outputs/m3u.js';
 import { writeEpg, EpgCache } from './outputs/epg.js';
 import { findXcOutput, playerApi } from './outputs/xc.js';
 import { serveChannel, serveSegment, serveVod } from './stream.js';
@@ -183,8 +184,8 @@ export function createApp({
   };
   const base = (req) => baseUrl(req, db.getSetting('base_url'));
 
-  const sendPlaylist = (req, res, sel, urlFor, lightFor) => {
-    const body = buildM3U(sel.output, sel.channels, base(req), urlFor, lightFor);
+  const sendPlaylist = (req, res, sel, links) => {
+    const body = buildM3U(sel.output, sel.channels, base(req), links);
     sendText(res, 200, body, 'audio/x-mpegurl; charset=utf-8', {
       'content-disposition': 'inline; filename="playlist.m3u"',
       'cache-control': 'no-cache',
@@ -221,7 +222,7 @@ export function createApp({
   for (const name of ['playlist.m3u', 'playlist.m3u8', 'get.m3u']) {
     router.get(`/o/:token/${name}`, (req, res, { params }) => {
       const sel = byToken(params.token);
-      sendPlaylist(req, res, sel, (ch) => streamUrl(base(req), sel.output, ch));
+      sendPlaylist(req, res, sel);
     });
   }
   router.get('/o/:token/epg.xml', (req, res, { params }) => sendEpg(req, res, byToken(params.token), false));
@@ -272,6 +273,16 @@ export function createApp({
     return serveLight(ctx, res, ch, lightViewer(req, sel, ch));
   });
 
+  // Catch-up (catchup.js): past programs from the provider's archive, handled like movies.
+  const sendCatchup = (req, res, sel, id, start, minutes, username = null) => {
+    const ch = channelOf(sel, id);
+    const target = archiveTarget(db, ch, start, minutes);
+    return serveVod(ctx, req, res, sel.output, target, viewerOf(req, sel, username, target.title, 'catchup', ch.source_id));
+  };
+  const fileId = (file) => String(file).replace(/\.\w+$/, '');
+  router.get('/catchup/:token/:file', (req, res, { params, query }) => (
+    sendCatchup(req, res, byToken(params.token), fileId(params.file), query.get('utc'), Number(query.get('duration')) / 60)));
+
   // --- Xtream Codes compatible endpoints -----------------------------------
   // Wrong Xtream Codes logins per visitor address: blocked for a while after XC_MAX_FAILS, so the
   // usernames and passwords can't be guessed. Devices on the local network aren't limited (a TV
@@ -306,7 +317,12 @@ export function createApp({
     const sel = xcAuth(req, query.get('username'), query.get('password'));
     if (!sel) throw new HttpError(401, 'Invalid credentials');
     const [u, p] = [query.get('username'), query.get('password')];
-    sendPlaylist(req, res, sel, xcUrl(req, sel, u, p), (ch) => `${base(req)}/light/${encodeURIComponent(u)}/${encodeURIComponent(p)}/${ch.id}.ts`);
+    const login = `${encodeURIComponent(u)}/${encodeURIComponent(p)}`;
+    sendPlaylist(req, res, sel, {
+      urlFor: xcUrl(req, sel, u, p),
+      lightFor: (ch) => `${base(req)}/light/${login}/${ch.id}.ts`,
+      catchupFor: (ch) => `${base(req)}/catchup/${login}/${ch.id}.ts?utc={utc}&duration={duration}`,
+    });
   });
   router.get('/xmltv.php', (req, res, { query }) => {
     const sel = xcAuth(req, query.get('username'), query.get('password'));
@@ -328,6 +344,17 @@ export function createApp({
     const ch = lightOf(sel, params.file);
     return serveLight(ctx, res, ch, lightViewer(req, sel, ch, params.u));
   });
+  // Past programs: the two forms players use for an Xtream Codes login, and the playlist's own.
+  const xcCatchup = (req, res, username, password, file, start, minutes) => {
+    const sel = xcAuth(req, username, password);
+    if (!sel) throw new HttpError(401, 'Invalid credentials');
+    return sendCatchup(req, res, sel, fileId(file), start, minutes, username);
+  };
+  router.get('/timeshift/:u/:p/:minutes/:start/:file', (req, res, { params: x }) => xcCatchup(req, res, x.u, x.p, x.file, x.start, x.minutes));
+  router.get('/streaming/timeshift.php', (req, res, { query: q }) => (
+    xcCatchup(req, res, q.get('username'), q.get('password'), q.get('stream'), q.get('start'), q.get('duration'))));
+  router.get('/catchup/:u/:p/:file', (req, res, { params: x, query: q }) => (
+    xcCatchup(req, res, x.u, x.p, x.file, q.get('utc'), Number(q.get('duration')) / 60)));
   // Movies and series episodes: ids are this server's, checked against the output's categories.
   for (const kind of ['movie', 'series']) {
     router.get(`/${kind}/:u/:p/:file`, (req, res, { params }) => {

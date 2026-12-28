@@ -669,7 +669,7 @@ function sourceCard(s) {
     s.last_error ? h('p', { class: s.last_status === 'error' ? 'form-error' : 'note warn' }, s.last_error) : null);
 }
 
-const KIND_LABELS = { live: 'Live', movie: 'Movie', episode: 'Episode' };
+const KIND_LABELS = { live: 'Live', movie: 'Movie', episode: 'Episode', catchup: 'Catch-up' };
 
 // Where a proxied stream is struggling, if anywhere: the provider pausing or silent now, this
 // viewer's device or network falling behind, or (light copies) the encoder falling behind.

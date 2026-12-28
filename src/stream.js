@@ -108,7 +108,7 @@ async function proxy(ctx, res, url, output, ch, viewer) {
 const VOD_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag'];
 
 /**
- * A movie or series episode. Direct and Redirect send the player to the provider; Proxy relays
+ * A movie, series episode or past program (catch-up). Direct and Redirect send the player to the provider; Proxy relays
  * it, passing Range requests through for seeking, and counts it against the source's limit.
  */
 export async function serveVod(ctx, req, res, output, target, viewer = null) {
@@ -151,6 +151,7 @@ export async function serveVod(ctx, req, res, output, target, viewer = null) {
     if (v) out[h] = v;
   }
   res.writeHead(up.status, out);
+  if (req.method === 'HEAD') return res.end(); // closing it lets go of the provider's file
   try {
     await pipeline(Readable.fromWeb(up.body), res);
   } catch {
