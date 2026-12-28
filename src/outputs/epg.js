@@ -67,12 +67,19 @@ export async function writeEpg(db, output, channels, file) {
 
   const t = now();
   const until = t + Math.max(1, Number(output.epg_days) || 7) * 86400;
+  // The last hour always; with catch-up, as far back as its recordings or the source's setting.
+  const startOf = (ch) => {
+    const archived = archiveStart(ch, t);
+    if (archived == null) return t - 3600;
+    return Math.min(t - 3600, ch.guide_back == null ? archived : Math.max(archived, t - ch.guide_back * 3600));
+  };
+  const endOf = (ch) => (ch.guide_forward == null ? until : Math.min(until, t + ch.guide_forward * 3600));
   for (const [tvgId, ch] of guides) {
     const rows = db.all(
       `SELECT start, stop, xml FROM programmes
         WHERE source_id = ? AND gen = ? AND channel = ? AND stop_ts > ? AND start_ts < ?
         ORDER BY start_ts`,
-      [ch.source_id, ch.epg_gen, ch.epg_id, archiveStart(ch, t) ?? t - 3600, until],
+      [ch.source_id, ch.epg_gen, ch.epg_id, startOf(ch), endOf(ch)],
     );
     if (!rows.length) continue;
     const id = escapeXml(tvgId);

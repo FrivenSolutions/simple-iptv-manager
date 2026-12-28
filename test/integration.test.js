@@ -1262,6 +1262,70 @@ test('a source keeps only the guide days its outputs publish, and fetches more w
   eventGuide.splice(added - 2, 2);
 });
 
+test('a source can publish fewer hours of guide, back and forward', async () => {
+  Object.assign(xcStreams[0], { tv_archive: 1, tv_archive_duration: '2' });
+  const first = eventGuide.length;
+  eventGuide.push(
+    { id: 'newsnet.us', title: 'Back 30', fromH: -30, toH: -29 },
+    { id: 'newsnet.us', title: 'Back 10', fromH: -10, toH: -9 },
+    { id: 'newsnet.us', title: 'Ahead 20', fromH: 20, toH: 21 },
+    { id: 'newsnet.us', title: 'Ahead 40', fromH: 40, toH: 41 },
+    { id: 'newsnet.us', title: 'Ahead 100', fromH: 100, toH: 101 },
+  );
+  const last = () => app.ctx.db.get('SELECT refresh_count AS n FROM sources WHERE id = ?', [xcId]).n;
+  const refresh = async () => {
+    await api('POST', `/api/sources/${xcId}/refresh`);
+    await app.ctx.jobs.idle();
+  };
+  await refresh();
+  const o = (await api('POST', '/api/outputs', { name: 'Hours' })).data;
+  await api('PUT', `/api/outputs/${o.id}`, { source_ids: [xcId], include_all: true, epg_days: 7, xc_enabled: true, xc_username: 'hours', xc_password: 'pw' });
+  await app.ctx.jobs.idle();
+  const titles = (text) => [...text.matchAll(/<title>((?:Back|Ahead) \d+)</g)].map((m) => m[1]);
+  const guide = async () => titles(await (await fetch(`${base}/o/${o.token}/epg.xml`)).text());
+  const kept = () => titles(app.ctx.db.all(
+    'SELECT p.xml FROM programmes p JOIN sources s ON s.id = p.source_id AND s.epg_gen = p.gen WHERE p.source_id = ? ORDER BY p.start_ts', [xcId],
+  ).map((r) => r.xml).join(''));
+  const set = async (fields) => {
+    const src = (await api('GET', `/api/sources/${xcId}`)).data;
+    assert.equal((await api('PUT', `/api/sources/${xcId}`, { ...src, ...fields })).status, 200);
+    await app.ctx.jobs.idle();
+  };
+  const all = ['Back 30', 'Back 10', 'Ahead 20', 'Ahead 40', 'Ahead 100'];
+  assert.deepEqual(await guide(), all, 'automatic');
+
+  // Fewer: the published guide shrinks at once, without a refresh.
+  let n = last();
+  await set({ epg_back_hours: 12, epg_forward_hours: 24 });
+  assert.equal(last(), n);
+  assert.deepEqual(await guide(), ['Back 10', 'Ahead 20']);
+  const q = (action, extra = '') => fetch(`${base}/player_api.php?username=hours&password=pw&action=${action}${extra}`).then((r) => r.json());
+  const news = (await q('get_live_streams')).find((s) => s.epg_channel_id === 'newsnet.us');
+  const past = (await q('get_simple_data_table', `&stream_id=${news.stream_id}`)).epg_listings
+    .filter((l) => l.has_archive).map((l) => Buffer.from(l.title, 'base64').toString());
+  assert.ok(past.includes('Back 30'), 'the catch-up list stays complete');
+
+  // The next refresh stores less: the hours forward plus a day.
+  await refresh();
+  assert.deepEqual(kept(), ['Back 30', 'Back 10', 'Ahead 20', 'Ahead 40']);
+  const file = (await api('GET', '/api/export')).data.sources.find((x) => x.ref === xcId);
+  assert.deepEqual([file.epg_back_hours, file.epg_forward_hours], [12, 24]);
+
+  // 0 back is just the last hour. Blank is automatic again, and fetches what is missing.
+  await set({ epg_back_hours: 0 });
+  assert.deepEqual(await guide(), ['Ahead 20']);
+  n = last();
+  await set({ epg_back_hours: '', epg_forward_hours: '' });
+  assert.equal(last(), n + 1);
+  assert.deepEqual(await guide(), all);
+
+  await api('DELETE', `/api/outputs/${o.id}`);
+  delete xcStreams[0].tv_archive;
+  delete xcStreams[0].tv_archive_duration;
+  eventGuide.splice(first, 5);
+  await refresh();
+});
+
 test('name cleanup: per-output find/replace on channel and category names, in every format', async () => {
   const o = (await api('POST', '/api/outputs', { name: 'Tidy' })).data;
   await api('PUT', `/api/outputs/${o.id}`, {

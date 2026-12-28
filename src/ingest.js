@@ -187,16 +187,25 @@ function applyPlaylist(db, src, items, categories) {
 }
 
 /**
- * Days of guide to keep for a source: the most any output using it publishes (Guide days), plus a
- * day so the output's window, which moves on with the clock, stays covered until the next refresh.
- * A source no output uses yet keeps the default of 7.
+ * Hours of guide to keep for a source: the most any output using it publishes (Guide days, or the
+ * source's own hours forward if that is less), plus a day so the output's window, which moves on
+ * with the clock, stays covered until the next refresh. A source no output uses yet counts as 7 days.
  */
-export function guideDaysKept(db, sourceId) {
+export function guideHoursKept(db, sourceId) {
   const r = db.get(
     'SELECT MAX(o.epg_days) AS d FROM outputs o JOIN output_sources os ON os.output_id = o.id WHERE os.source_id = ?',
     [sourceId],
   );
-  return (r?.d || 7) + 1;
+  const most = (r?.d || 7) * 24;
+  const forward = db.get('SELECT epg_forward_hours AS h FROM sources WHERE id = ?', [sourceId])?.h;
+  if (forward == null) return most + 24;
+  // "Nothing listed" hides channels by what is coming up: keep as much as it looks at.
+  const ahead = db.get(
+    `SELECT MAX(s.unlisted_hours) AS h FROM output_category_settings s JOIN categories c ON c.id = s.category_id
+      WHERE c.source_id = ? AND s.hide_unlisted = 1`,
+    [sourceId],
+  )?.h || 0;
+  return Math.min(most, Math.max(forward, ahead)) + 24;
 }
 
 /** Re-run EPG association for a source against the EPG channels already stored. */
@@ -272,7 +281,7 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
   // Channels with catch-up keep the listings of what can still be watched.
   const guideOf = (ch) => ch.custom_epg_id || matches.get(ch.id)?.epgId;
   let past = archiveGuides(chans, guideOf);
-  const maxTs = t + guideDaysKept(db, src.id) * 86400;
+  const maxTs = t + guideHoursKept(db, src.id) * 3600;
   const ownerFile = new Map(); // first file to supply a channel's programs wins
   let count = 0;
   let batch = [];

@@ -807,6 +807,8 @@ function sourceForm(src, onSaved = route) {
     }),
   };
   f.epg_urls.value = v(src?.epg_urls);
+  f.epg_back = h('input', { type: 'number', min: 0, max: 744, step: 1, value: src?.epg_back_hours ?? '', placeholder: 'Automatic' });
+  f.epg_forward = h('input', { type: 'number', min: 1, max: 336, step: 1, value: src?.epg_forward_hours ?? '', placeholder: 'Automatic' });
 
   const m3uPart = h('div', null,
     field('Playlist URL', f.url, src?.url?.startsWith('upload:') ? 'Currently using an uploaded file. Enter a URL to switch back.' : 'Or upload a file below.'),
@@ -835,12 +837,15 @@ function sourceForm(src, onSaved = route) {
   const vodHoursPart = field('Refresh movies & series every (hours)', f.vod_hours,
     'Catalogs are large and change slowly. 0 = only when you click Refresh.');
   const epgHint = h('p', { class: 'hint' });
+  const epgBackPart = field('Guide hours back', f.epg_back,
+    'For channels with catch-up. Blank = as far back as the provider\'s recordings go. Players that ask for a channel\'s catch-up list still get all of it.');
   const sync = () => {
     m3uPart.hidden = type !== 'm3u';
     xcPart.hidden = type !== 'xc';
     hdhrPart.hidden = type !== 'hdhr';
     contentPart.hidden = type === 'hdhr';
     vodHoursPart.hidden = type !== 'xc';
+    epgBackPart.hidden = type !== 'xc';
     epgHint.textContent = {
       xc: 'The provider\'s own guide (xmltv.php) is used automatically. Add extra XMLTV URLs here to fill gaps.',
       hdhr: 'The HDHomeRun guide is fetched automatically. Add extra XMLTV URLs here to fill gaps.',
@@ -853,9 +858,12 @@ function sourceForm(src, onSaved = route) {
     typeSwitch,
     field('Name', f.name),
     m3uPart, xcPart, hdhrPart, contentPart,
-    h('details', { open: !!src?.epg_urls },
+    h('details', { open: !!src?.epg_urls || src?.epg_back_hours != null || src?.epg_forward_hours != null },
       h('summary', null, 'Guide (EPG)'),
       epgHint,
+      epgBackPart,
+      field('Guide hours forward', f.epg_forward,
+        'Fewer hours make a smaller guide for players to download, and less to store here. Blank = each output\'s Guide days, which is also the most it can be.'),
       field('Extra EPG URLs', f.epg_urls),
       field('…or upload an XMLTV file', f.epg_file)),
     h('details', null,
@@ -878,6 +886,7 @@ function sourceForm(src, onSaved = route) {
       refresh_minutes: Math.round(Number(f.hours.value || 0) * 60), live_only: f.content.value === 'live', enabled: f.enabled.checked,
       vod_refresh_minutes: Math.round(Number(f.vod_hours.value || 0) * 60),
       max_streams: f.max_streams.value,
+      epg_back_hours: f.epg_back.value, epg_forward_hours: f.epg_forward.value,
     };
     if (type === 'm3u' && !payload.url && !f.file.files[0]) return toast('Enter a playlist URL or choose a file', 'error');
     const saved = await attempt(() => (isNew ? api('POST', '/api/sources', payload) : api('PUT', `/api/sources/${src.id}`, payload)));

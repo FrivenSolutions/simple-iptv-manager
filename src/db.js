@@ -371,6 +371,12 @@ const MIGRATIONS = [
     PRIMARY KEY (output_id, channel_id)
   );
   `,
+  `
+  -- Hours of guide a source publishes to players. Back: for channels with catch-up (NULL = as far
+  -- as their recordings go). Forward: NULL = each output's Guide days.
+  ALTER TABLE sources ADD COLUMN epg_back_hours INTEGER;
+  ALTER TABLE sources ADD COLUMN epg_forward_hours INTEGER;
+  `,
 ];
 
 // node:sqlite refuses undefined and booleans; map them to what SQLite stores.

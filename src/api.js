@@ -11,7 +11,7 @@ import {
   DEFAULT_GUIDE_PATTERNS, guidePatterns, guideHider, guideIdsOf, hiddenReason,
   checkNameRules, parseNameRules, nameCleaner, nowTitles, affixText,
 } from './filters.js';
-import { rematchSource, guideDaysKept } from './ingest.js';
+import { rematchSource, guideHoursKept } from './ingest.js';
 import { JELLYFIN_CATEGORIES, parseJellyfin } from './outputs/epg.js';
 import { exportSettings, importSettings } from './backup.js';
 import { computeAlerts } from './alerts.js';
@@ -109,6 +109,9 @@ function sourceFields(body, existing) {
     // Blank = automatic, 0 = no limit.
     max_streams: body.max_streams === undefined ? existing?.max_streams ?? null
       : body.max_streams === '' || body.max_streams == null ? null : int(body.max_streams, null, 0, 1000),
+    // Blank = automatic: as far back as the recordings go, and as far ahead as the outputs publish.
+    epg_back_hours: body.epg_back_hours === undefined ? existing?.epg_back_hours ?? null : int(body.epg_back_hours, null, 0, 31 * 24),
+    epg_forward_hours: body.epg_forward_hours === undefined ? existing?.epg_forward_hours ?? null : int(body.epg_forward_hours, null, 1, 14 * 24),
   };
   if (type === 'xc') {
     if (!f.xc_host || !f.xc_username || !f.xc_password) throw new HttpError(400, 'Xtream Codes sources need a host, username and password');
@@ -747,9 +750,9 @@ export function registerApi(router, ctx) {
     const f = sourceFields(await readJson(req));
     const r = db.get(
       `INSERT INTO sources (name, type, url, epg_urls, xc_host, xc_username, xc_password, xc_stream_ext, hdhr_host, user_agent,
-                            live_only, refresh_minutes, enabled, max_streams, vod_refresh_minutes, sort, created_at)
+                            live_only, refresh_minutes, enabled, max_streams, vod_refresh_minutes, epg_back_hours, epg_forward_hours, sort, created_at)
        VALUES ($name, $type, $url, $epg_urls, $xc_host, $xc_username, $xc_password, $xc_stream_ext, $hdhr_host, $user_agent,
-               $live_only, $refresh_minutes, $enabled, $max_streams, $vod_refresh_minutes, (SELECT COALESCE(MAX(sort), 0) + 1 FROM sources), $created_at)
+               $live_only, $refresh_minutes, $enabled, $max_streams, $vod_refresh_minutes, $epg_back_hours, $epg_forward_hours, (SELECT COALESCE(MAX(sort), 0) + 1 FROM sources), $created_at)
        RETURNING id`,
       { ...f, created_at: now() },
     );
@@ -761,16 +764,19 @@ export function registerApi(router, ctx) {
   router.put('/api/sources/:id', async (req, res, { params }) => {
     const existing = mustGet(db, 'sources', params.id);
     const f = sourceFields(await readJson(req), existing);
+    const keptBefore = guideHoursKept(db, existing.id);
     db.run(
       `UPDATE sources SET name = $name, url = $url, epg_urls = $epg_urls, xc_host = $xc_host, xc_username = $xc_username,
          xc_password = $xc_password, xc_stream_ext = $xc_stream_ext, hdhr_host = $hdhr_host, user_agent = $user_agent, live_only = $live_only,
          refresh_minutes = $refresh_minutes, enabled = $enabled, max_streams = $max_streams,
-         vod_refresh_minutes = $vod_refresh_minutes WHERE id = $id`,
+         vod_refresh_minutes = $vod_refresh_minutes, epg_back_hours = $epg_back_hours, epg_forward_hours = $epg_forward_hours WHERE id = $id`,
       { ...f, id: existing.id },
     );
     const refetch = ['url', 'epg_urls', 'xc_host', 'xc_username', 'xc_password', 'xc_stream_ext', 'hdhr_host', 'user_agent', 'live_only']
       .some((k) => String(existing[k] ?? '') !== String(f[k] ?? ''));
     if (refetch && f.enabled) ctx.jobs.enqueue(existing.id, { forceVod: true });
+    // More hours forward than are kept: fetch the rest. Fewer: the next refresh lets them go.
+    else if (f.enabled && guideHoursKept(db, existing.id) > keptBefore) ctx.jobs.enqueue(existing.id);
     touch();
     sendJson(res, 200, sourceView(ctx, mustGet(db, 'sources', existing.id)));
   });
@@ -979,7 +985,7 @@ export function registerApi(router, ctx) {
       ...db.all('SELECT source_id FROM output_sources WHERE output_id = ?', [o.id]).map((r) => r.source_id),
       ...(Array.isArray(body.source_ids) ? body.source_ids.map(Number) : []),
     ])];
-    const keptBefore = new Map(guideSources.map((sid) => [sid, guideDaysKept(db, sid)]));
+    const keptBefore = new Map(guideSources.map((sid) => [sid, guideHoursKept(db, sid)]));
 
     db.tx(() => {
       db.run(
@@ -1030,7 +1036,7 @@ export function registerApi(router, ctx) {
       }
     });
     for (const [sid, before] of keptBefore) {
-      if (guideDaysKept(db, sid) > before && db.get('SELECT 1 FROM sources WHERE id = ?', [sid])) ctx.jobs.enqueue(sid);
+      if (guideHoursKept(db, sid) > before && db.get('SELECT 1 FROM sources WHERE id = ?', [sid])) ctx.jobs.enqueue(sid);
     }
     touch();
     sendJson(res, 200, outputView(req, ctx, mustGet(db, 'outputs', o.id), true));

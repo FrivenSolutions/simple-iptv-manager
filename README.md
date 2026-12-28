@@ -31,6 +31,10 @@ embedded SQLite database and a few small dependencies.
   A source keeps only as many days of guide as the outputs using it publish (each output's
   **Guide days**, 7 by default), plus one. A big guide takes a lot of disk, so fewer days saves
   space. Raising an output's **Guide days** refreshes its sources to fetch the extra days.
+
+  To make the guide players download smaller, set **Guide hours forward** and, for Xtream Codes
+  sources, **Guide hours back** when editing a source (under **Guide (EPG)**). Forward can't exceed
+  an output's **Guide days**. Back applies to channels with [catch-up](#catch-up).
 - **Filtering per output**
   - Category rules: *contains*, *does not contain*, *starts with*, *does not start with*,
     *ends with*, *does not end with*, *equals*, *does not equal* and *regex*.
@@ -620,7 +624,8 @@ nothing to turn on.
   player has to support them.
 - **Guide:** listings for these channels go back just as far. If the provider's own guide is
   shorter, earlier listings are kept from one refresh to the next, so the list fills up over the
-  first days.
+  first days. A source's **Guide hours back** shortens this in the guide file; the list of past
+  programs an Xtream Codes player asks for per channel stays complete.
 
 Direct and Redirect send the player to the provider for the video. Proxy relays it, seeking
 included, and counts each program playing against the source's connection limit, apart from anyone

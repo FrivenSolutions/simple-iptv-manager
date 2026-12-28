@@ -315,7 +315,8 @@ export function loadOutput(db, outputId) {
   const output = db.get('SELECT * FROM outputs WHERE id = ?', [outputId]);
   if (!output) return null;
   output.sources = db.all(
-    `SELECT s.id, s.name, s.epg_gen, s.user_agent, s.type, s.xc_stream_ext, os.sort, os.cat_prefix, os.cat_suffix
+    `SELECT s.id, s.name, s.epg_gen, s.user_agent, s.type, s.xc_stream_ext, s.epg_back_hours, s.epg_forward_hours,
+            os.sort, os.cat_prefix, os.cat_suffix
        FROM output_sources os JOIN sources s ON s.id = os.source_id
       WHERE os.output_id = ? ORDER BY os.sort, s.id`,
     [outputId],
@@ -533,6 +534,8 @@ export function selectChannels(db, output) {
       tvg_id: tvgId,
       epg_id: epgId,
       epg_gen: src.epg_gen,
+      guide_back: src.epg_back_hours, // hours of guide to publish, or null for automatic
+      guide_forward: src.epg_forward_hours,
       chno: num != null ? String(num++) : ch.custom_chno || ch.chno || '',
       url: ch.url,
       opts: extra?.opts || [],
