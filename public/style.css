@@ -422,16 +422,16 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; backgr
   /* An expanded category: no indent, one column of channels or titles. */
   .ch-panel { padding: 10px 12px 12px; }
   .ch-box { grid-template-columns: minmax(0, 1fr); }
-  /* Arranging by hand: the arrows sit at the end of the second line, so names keep the full width. */
+  /* Arranging by hand: the arrows sit beside every name, in one column; long names wrap. */
   .cat-row .move-tools { order: 1; }
   .cat-row:has(.move-tools) .segmented { flex: 1 1 calc(100% - 130px); margin-left: 0; }
   .cat-row:has(.move-tools) .segmented button { padding-left: 4px; padding-right: 4px; }
   /* Fills the first line, so the buttons always start the second. */
   .cat-row:has(.move-tools) .cat-name { flex: 1 1 calc(100% - 100px); }
   .ch-box.one-col .ch-row:has(.move-tools) { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .ch-row:has(.move-tools) .ch-name { grid-column: 2 / 4; font-size: 14px; }
+  .ch-row:has(.move-tools) .ch-name { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
   .ch-box.one-col .ch-row:has(.move-tools) .ch-details { grid-column: 2; grid-row: 2; }
-  .ch-row .move-tools { grid-column: 3; grid-row: 2; }
+  .ch-row .move-tools { grid-column: 3; grid-row: 1 / span 2; }
 }
 @media (max-width: 1100px) {
   .editor { grid-template-columns: 1fr; }
