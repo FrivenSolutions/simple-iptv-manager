@@ -377,6 +377,13 @@ const MIGRATIONS = [
   ALTER TABLE sources ADD COLUMN epg_back_hours INTEGER;
   ALTER TABLE sources ADD COLUMN epg_forward_hours INTEGER;
   `,
+  `
+  -- The dashboard and Sources pages count the listed titles every few seconds; from the table
+  -- itself that reads hundreds of thousands of rows, holding everything else up meanwhile.
+  CREATE INDEX vod_items_listed ON vod_items(source_id, kind) WHERE active = 1;
+  -- Deleting a title looks for its hand picks.
+  CREATE INDEX output_vod_overrides_item ON output_vod_overrides(item_id);
+  `,
 ];
 
 // node:sqlite refuses undefined and booleans; map them to what SQLite stores.
