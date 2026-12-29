@@ -93,13 +93,56 @@ export function m3uVod(entries) {
   return { categories: [], items, episodes };
 }
 
+// "num" is a title's place in the provider's list: one new title shifts it on all the others, and
+// players get this server's own numbers anyway.
+const withoutNum = (extra) => (extra == null ? null : extra.replace(/^\{\s*"num"\s*:\s*"?\d+"?\s*,\s*/, '{'));
+const sameItem = (a, b) => ['name', 'poster', 'ext', 'url', 'added'].every((k) => (a[k] ?? null) === (b[k] ?? null))
+  && ((a.extra ?? null) === (b.extra ?? null) || withoutNum(a.extra) === withoutNum(b.extra));
+
+/**
+ * Sort values for a list, given the ones its entries have (null = new), changing as few as
+ * possible: the longest run already in order stays, and the rest goes in between, with fractions.
+ */
+export function keepOrder(current) {
+  const tails = []; // index of the last entry of the best run of each length
+  const prev = new Array(current.length).fill(-1);
+  current.forEach((v, i) => {
+    if (v == null) return;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (current[tails[mid]] < v) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo) prev[i] = tails[lo - 1];
+    tails[lo] = i;
+  });
+  const result = new Array(current.length).fill(null);
+  for (let i = tails.length ? tails.at(-1) : -1; i >= 0; i = prev[i]) result[i] = current[i];
+  for (let i = 0; i < result.length; i++) {
+    if (result[i] != null) continue;
+    let end = i;
+    while (end < result.length && result[end] == null) end++;
+    const n = end - i;
+    const before = i ? result[i - 1] : null;
+    const after = end < result.length ? result[end] : null;
+    const step = before != null && after != null ? (after - before) / (n + 1) : 1;
+    if (step < 1e-6) return current.map((_, k) => k); // no room left: number them all afresh
+    const start = before ?? (after != null ? after - n - 1 : -1);
+    for (let k = 0; k < n; k++) result[i + k] = start + step * (k + 1);
+    i = end - 1;
+  }
+  return result;
+}
+
 /**
  * Store a VOD load. Rows are written in chunks so live streams keep flowing meanwhile; what the
  * load no longer lists is switched off only at the end, so outputs never see a half catalog.
  */
 export async function applyVod(db, src, vod) {
   const t = now();
-  // Items are marked with this (milliseconds, so back-to-back refreshes differ) to find the gone ones.
+  // In milliseconds, as last_seen of titles always was.
   const mark = Date.now();
   // The first VOD load of a source counts as part of its first refresh, so its categories aren't
   // all flagged "new"; after that, categories are new as of the refresh that found them.
@@ -132,11 +175,33 @@ export async function applyVod(db, src, vod) {
     });
   });
 
-  const itemIds = new Map(); // "series|key" -> id, for M3U episodes
-  for (let i = 0; i < vod.items.length; i += CHUNK) {
+  // Catalogs are large and mostly the same from one load to the next, so only what changed is
+  // written: rewriting every row kept a slow disk busy for minutes.
+  const incoming = new Map();
+  for (const it of vod.items) incoming.set(`${it.kind}|${it.key}`, it);
+  const had = new Map(); // item -> { id, sort, same }
+  const gone = [];
+  const stored = db.raw.prepare(
+    'SELECT id, category_id, kind, key, name, poster, ext, url, added, extra, sort FROM vod_items WHERE source_id = ? AND active = 1',
+  );
+  for (const r of stored.iterate(src.id)) {
+    const it = incoming.get(`${r.kind}|${r.key}`);
+    if (!it) gone.push(r.id);
+    else had.set(it, { id: r.id, sort: r.sort, same: r.category_id === catIds.get(`${it.kind}|${it.group}`) && sameItem(r, it) });
+  }
+  const list = [...incoming.values()];
+  const sorts = keepOrder(list.map((it) => had.get(it)?.sort ?? null));
+  const itemIds = new Map(); // key -> id of a series, for M3U episodes
+  const changed = [];
+  list.forEach((it, i) => {
+    const k = had.get(it);
+    if (it.kind === 'series' && k) itemIds.set(it.key, k.id);
+    if (!k?.same || k.sort !== sorts[i]) changed.push([it, sorts[i]]);
+  });
+  had.clear();
+  for (let i = 0; i < changed.length; i += CHUNK) {
     db.tx(() => {
-      for (let j = i; j < Math.min(i + CHUNK, vod.items.length); j++) {
-        const it = vod.items[j];
+      for (const [it, sort] of changed.slice(i, i + CHUNK)) {
         const r = db.get(
           `INSERT INTO vod_items (source_id, category_id, kind, key, name, poster, ext, url, added, extra, sort, active, first_seen, last_seen)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
@@ -145,7 +210,7 @@ export async function applyVod(db, src, vod) {
              url = excluded.url, added = excluded.added, extra = excluded.extra, sort = excluded.sort,
              active = 1, last_seen = excluded.last_seen
            RETURNING id`,
-          [src.id, catIds.get(`${it.kind}|${it.group}`), it.kind, it.key, it.name, it.poster, it.ext, it.url, it.added, it.extra, j, t, mark],
+          [src.id, catIds.get(`${it.kind}|${it.group}`), it.kind, it.key, it.name, it.poster, it.ext, it.url, it.added, it.extra, sort, t, mark],
         );
         if (it.kind === 'series') itemIds.set(it.key, r.id);
       }
@@ -158,7 +223,9 @@ export async function applyVod(db, src, vod) {
         db.run(
           `INSERT INTO vod_episodes (series_id, key, season, episode, title, ext, url) VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (series_id, key) DO UPDATE SET season = excluded.season, episode = excluded.episode,
-             title = excluded.title, ext = excluded.ext, url = excluded.url`,
+             title = excluded.title, ext = excluded.ext, url = excluded.url
+           WHERE season IS NOT excluded.season OR episode IS NOT excluded.episode OR title IS NOT excluded.title
+             OR ext IS NOT excluded.ext OR url IS NOT excluded.url`,
           [itemIds.get(e.seriesKey), e.key, e.season, e.episode, e.title, e.ext, e.url],
         );
       }
@@ -170,11 +237,12 @@ export async function applyVod(db, src, vod) {
     for (const c of db.all(`SELECT id FROM categories WHERE source_id = ? AND kind IN ('movie', 'series') AND active = 1`, [src.id])) {
       if (!keep.has(c.id)) db.run('UPDATE categories SET active = 0 WHERE id = ?', [c.id]);
     }
-    db.run('UPDATE vod_items SET active = 0 WHERE source_id = ? AND last_seen <> ?', [src.id, mark]);
+    // last_seen of a title that is off: when it went, which dropGone goes by.
+    for (const id of gone) db.run('UPDATE vod_items SET active = 0, last_seen = ? WHERE id = ?', [mark, id]);
   });
   await dropGone(db, src.id, mark - GONE_KEEP_MS);
   const count = (kind) => vod.items.filter((it) => it.kind === kind).length;
-  return { movies: count('movie'), series: count('series'), categories: catIds.size, newCategories: added };
+  return { movies: count('movie'), series: count('series'), categories: catIds.size, newCategories: added, changed: changed.length + gone.length };
 }
 
 /**
@@ -202,6 +270,6 @@ async function dropGone(db, sourceId, before) {
 export function clearVod(db, sourceId) {
   db.tx(() => {
     db.run(`UPDATE categories SET active = 0 WHERE source_id = ? AND kind IN ('movie', 'series')`, [sourceId]);
-    db.run('UPDATE vod_items SET active = 0 WHERE source_id = ?', [sourceId]);
+    db.run('UPDATE vod_items SET active = 0, last_seen = ? WHERE source_id = ? AND active = 1', [Date.now(), sourceId]);
   });
 }

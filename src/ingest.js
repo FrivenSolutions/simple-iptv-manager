@@ -502,7 +502,7 @@ export async function refreshSource(ctx, id, { forceVod = false } = {}) {
     log(`Source "${src.name}": ${stats.channels} channels, ${stats.categories} categories` +
       (stats.newCategories ? `, ${stats.newCategories} new` : '') +
       (epg.channels ? `, EPG ${epg.matched}/${stats.channels} matched, ${epg.programmes} programs` : '') +
-      (vod ? `, ${vod.movies} movies, ${vod.series} series` : '') +
+      (vod ? `, ${vod.movies} movies, ${vod.series} series (${vod.changed} changed)` : '') +
       ` in ${stats.seconds}s` + (warning ? ` (warning: ${warning})` : ''));
   } catch (e) {
     db.run('UPDATE sources SET last_refresh_at = ?, last_status = ?, last_error = ?, fail_count = fail_count + 1 WHERE id = ?', [

@@ -2860,6 +2860,48 @@ test('movies the provider dropped a week ago are deleted, except renamed and han
   await app.ctx.jobs.idle();
 });
 
+test('a movie refresh writes only the titles that changed', async () => {
+  const { db } = app.ctx;
+  const src = (await api('GET', `/api/sources/${xcId}`)).data;
+  await api('PUT', `/api/sources/${xcId}`, { ...src, live_only: false });
+  await app.ctx.jobs.idle();
+  const original = structuredClone(vodData.movies);
+  const renumber = () => vodData.movies.forEach((m, i) => {
+    const { num, ...rest } = m;
+    vodData.movies[i] = { num: i + 1, ...rest };
+  });
+  const refresh = async () => {
+    renumber();
+    await api('POST', `/api/sources/${xcId}/refresh`);
+    await app.ctx.jobs.idle();
+    return (await api('GET', `/api/sources/${xcId}`)).data.vod_stats;
+  };
+  const rows = () => db.all("SELECT id, key, name, extra, last_seen FROM vod_items WHERE source_id = ? AND kind = 'movie' AND active = 1 ORDER BY sort", [xcId]);
+  await refresh();
+  assert.equal((await refresh()).changed, 0, 'the same list again');
+  const before = rows();
+
+  // One new at the top (shifting every number), one renamed, one gone.
+  const [first, second, ...rest] = vodData.movies;
+  vodData.movies.splice(0, vodData.movies.length, { ...first, stream_id: 99901, name: 'Brand New' }, { ...first, name: 'Retitled' }, ...rest);
+  assert.equal((await refresh()).changed, 3);
+  const after = rows();
+  assert.deepEqual(after.map((r) => r.name), ['Brand New', 'Retitled', ...before.slice(2).map((r) => r.name)], 'in the provider\'s order');
+  assert.equal(after[1].id, before[0].id, 'ids stay');
+  assert.deepEqual(after.slice(2), before.slice(2), 'the others are untouched');
+  const gone = db.get("SELECT active, last_seen FROM vod_items WHERE source_id = ? AND kind = 'movie' AND key = ?", [xcId, String(second.stream_id)]);
+  assert.equal(gone.active, 0);
+  assert.ok(Date.now() - gone.last_seen < 60_000, 'its week starts when it goes');
+
+  // Listed again: the same title comes back, where it was.
+  vodData.movies.splice(0, vodData.movies.length, ...original);
+  await refresh();
+  assert.deepEqual(rows().map((r) => [r.id, r.name]), before.map((r) => [r.id, r.name]));
+  vodData.movies.splice(0, vodData.movies.length, ...original);
+  await api('PUT', `/api/sources/${xcId}`, { ...src, live_only: src.live_only });
+  await app.ctx.jobs.idle();
+});
+
 test('duplicating an output copies everything but its URLs and Xtream Codes login', async () => {
   const orig = (await api('GET', `/api/outputs/${outputId}`)).data;
   const r = await api('POST', `/api/outputs/${outputId}/clone`);

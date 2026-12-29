@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { keepOrder } from '../src/vod.js';
 import { Readable } from 'node:stream';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -372,4 +373,22 @@ test('behindOf: what a joiner was handed as its cushion is not lag, until it has
   assert.equal(behindOf(res), 2_000_000);
   assert.equal(behindOf({ writableLength: 700 }), 700, 'a viewer that got no cushion');
   assert.equal(behindOf(null), 0);
+});
+
+test('keepOrder changes as few sort values as it can, and always ends up in order', () => {
+  assert.deepEqual(keepOrder([]), []);
+  assert.deepEqual(keepOrder([null, null, null]), [0, 1, 2]);
+  assert.deepEqual(keepOrder([0, 1, 2]), [0, 1, 2]);
+  assert.deepEqual(keepOrder([null, 0, 1]), [-1, 0, 1], 'new at the top');
+  assert.deepEqual(keepOrder([0, null, 1, null]), [0, 0.5, 1, 2]);
+  assert.deepEqual(keepOrder([2, 0, 1]), [-1, 0, 1], 'only the moved one changes');
+  assert.deepEqual(keepOrder([5, 5, 5]).filter((v) => v === 5).length, 1, 'ties are told apart');
+  assert.deepEqual(keepOrder([0, null, 1e-9]), [0, 1, 2], 'out of room: numbered afresh');
+  let list = Array.from({ length: 50 }, (_, i) => i);
+  for (let round = 0; round < 200; round++) {
+    list.splice((round * 7) % list.length, round % 3 === 0 ? 1 : 0, null);
+    if (round % 5 === 0) list.push(list.shift());
+    list = keepOrder(list);
+    assert.ok(list.every((v, i) => !i || v > list[i - 1]), `in order after round ${round}`);
+  }
 });
