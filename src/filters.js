@@ -168,6 +168,11 @@ export function guideHider(db, output, cats, t = Math.floor(Date.now() / 1000), 
   const upcoming = wanted.size && aheadH
     ? nextListings(db, sources, t, t + aheadH * 3600, channels)
     : new Map();
+  // Channels whose listings aren't stored (yet): nothing is known of them, so nothing hides them.
+  const unstored = new Set(sources.flatMap((s) => db.all(
+    `SELECT xml_id FROM epg_channels WHERE source_id = ? AND gen = ?${channels ? ' AND xml_id IN (SELECT value FROM json_each(?))' : ''} AND stored = 0`,
+    [s.id, s.epg_gen, ...channelParam(channels)],
+  ).map((r) => `${s.id}|${r.xml_id}`)));
   // Sources whose guide has anything airing now. If a source has nothing at all, its guide has
   // run out or failed to refresh, and "nothing listed" says nothing about its channels.
   const current = new Set(channels
@@ -193,6 +198,7 @@ export function guideHider(db, output, cats, t = Math.floor(Date.now() / 1000), 
     // counted: there is nothing to go on.
     isUnlisted: (ch, hours = DEFAULT_UNLISTED_HOURS) => {
       if (!(ch.custom_epg_id || ch.epg_id || ch.tvg_id) || !current.has(ch.source_id) || titleOf(ch)) return false;
+      if (unstored.has(`${ch.source_id}|${ch.custom_epg_id || ch.epg_id}`)) return false;
       const next = nextOf(ch);
       return !(next && next.start < t + hours * 3600);
     },

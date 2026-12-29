@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { now } from './db.js';
+import { guideCategories, guideMissing } from './ingest.js';
 
 const ERROR_RETRY_S = 30 * 60;
 // "Wait while streams are playing": the longest a due refresh waits, so a player left on all
@@ -18,6 +19,9 @@ export class Jobs {
     this.waiters = [];
     this.forceVod = new Set();
     this.held = new Set();
+    this.guideSeen = null; // data version at the last look, and the last one checked
+    this.guideChecked = null;
+    this.guideTried = new Map(); // source id -> the categories last refreshed for
   }
 
   /** forceVod: also reload movies and series now (manual refreshes and setting changes). */
@@ -113,6 +117,31 @@ export class Jobs {
         continue;
       }
       this.held.delete(s.id);
+      this.enqueue(s.id);
+    }
+    this.checkGuides(watching);
+  }
+
+  /**
+   * Sources that store only the guide their outputs use: refresh one when an output now includes
+   * channels left out of it. Waits until nothing has changed for a tick, so picking several
+   * categories makes one refresh, and tries once per selection.
+   */
+  checkGuides(watching = this.watching()) {
+    const { db, version } = this.ctx;
+    if (version === this.guideChecked) return;
+    if (version !== this.guideSeen) {
+      this.guideSeen = version;
+      return;
+    }
+    if (watching) return;
+    this.guideChecked = version;
+    for (const s of db.all('SELECT id, name FROM sources WHERE enabled = 1 AND epg_used_only = 1 AND epg_gen > 0')) {
+      const cats = guideCategories(db, s.id);
+      const key = cats ? [...cats].sort((a, b) => a - b).join() : 'all';
+      if (this.guideTried.get(s.id) === key || !guideMissing(db, s.id, cats)) continue;
+      this.guideTried.set(s.id, key);
+      this.ctx.log(`Source "${s.name}": outputs include channels without a stored guide; refreshing to fetch it`);
       this.enqueue(s.id);
     }
   }

@@ -836,6 +836,7 @@ function sourceForm(src, onSaved = route) {
     'Movies and series reach players through an output\'s Xtream Codes login, once the output includes them. Large catalogs take a minute to load.');
   const vodHoursPart = field('Refresh movies & series every (hours)', f.vod_hours,
     'Catalogs are large and change slowly. 0 = only when you click Refresh.');
+  f.epg_used = h('input', { type: 'checkbox', checked: !!src?.epg_used_only });
   const epgHint = h('p', { class: 'hint' });
   const epgBackPart = field('Guide hours back', f.epg_back,
     'For channels with catch-up. Blank = as far back as the provider\'s recordings go. Players that ask for a channel\'s catch-up list still get all of it.');
@@ -858,12 +859,15 @@ function sourceForm(src, onSaved = route) {
     typeSwitch,
     field('Name', f.name),
     m3uPart, xcPart, hdhrPart, contentPart,
-    h('details', { open: !!src?.epg_urls || src?.epg_back_hours != null || src?.epg_forward_hours != null },
+    h('details', { open: !!src?.epg_urls || src?.epg_back_hours != null || src?.epg_forward_hours != null || !!src?.epg_used_only },
       h('summary', null, 'Guide (EPG)'),
       epgHint,
       epgBackPart,
       field('Guide hours forward', f.epg_forward,
         'Fewer hours make a smaller guide for players to download, and less to store here. Blank = each output\'s Guide days, which is also the most it can be.'),
+      h('label', { class: 'check' }, f.epg_used, ' Store the guide only for categories my outputs include'),
+      h('p', { class: 'hint' }, 'Refreshes write much less to disk with a big provider. Takes effect at the next refresh. When an output includes ' +
+        'another category, the source refreshes on its own a minute or two later to fetch its guide. Other channels don\'t show what\'s on now.'),
       field('Extra EPG URLs', f.epg_urls),
       field('…or upload an XMLTV file', f.epg_file)),
     h('details', null,
@@ -886,7 +890,7 @@ function sourceForm(src, onSaved = route) {
       refresh_minutes: Math.round(Number(f.hours.value || 0) * 60), live_only: f.content.value === 'live', enabled: f.enabled.checked,
       vod_refresh_minutes: Math.round(Number(f.vod_hours.value || 0) * 60),
       max_streams: f.max_streams.value,
-      epg_back_hours: f.epg_back.value, epg_forward_hours: f.epg_forward.value,
+      epg_back_hours: f.epg_back.value, epg_forward_hours: f.epg_forward.value, epg_used_only: f.epg_used.checked,
     };
     if (type === 'm3u' && !payload.url && !f.file.files[0]) return toast('Enter a playlist URL or choose a file', 'error');
     const saved = await attempt(() => (isNew ? api('POST', '/api/sources', payload) : api('PUT', `/api/sources/${src.id}`, payload)));

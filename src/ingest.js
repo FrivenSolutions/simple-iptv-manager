@@ -7,6 +7,7 @@ import { parseXmltv, parseXmltvTime } from './xmltv.js';
 import { matchChannels } from './epgmatch.js';
 import { loadHdhrLineup, buildHdhrGuide } from './hdhomerun.js';
 import { now } from './db.js';
+import { evaluateCategories, loadOutput } from './filters.js';
 import { archiveDays, archiveGuides, clockOffset, keepPastListings } from './catchup.js';
 import { loadXcVod, m3uVod, applyVod, clearVod, yieldToLoop } from './vod.js';
 
@@ -208,6 +209,32 @@ export function guideHoursKept(db, sourceId) {
   return Math.min(most, Math.max(forward, ahead)) + 24;
 }
 
+/**
+ * The live categories whose guide a source stores: those any output includes, when it is set to
+ * store only what is used. Null = everything (also while no output uses the source yet).
+ */
+export function guideCategories(db, sourceId) {
+  if (!db.get('SELECT epg_used_only AS x FROM sources WHERE id = ?', [sourceId])?.x) return null;
+  const outputs = db.all('SELECT output_id AS id FROM output_sources WHERE source_id = ?', [sourceId]);
+  if (!outputs.length) return null;
+  const used = new Set();
+  for (const { id } of outputs) {
+    for (const c of evaluateCategories(db, loadOutput(db, id))) if (c.included && c.source_id === sourceId) used.add(c.id);
+  }
+  return used;
+}
+
+/** Whether channels in those categories (null = all) have a guide that was left out of the last load. */
+export function guideMissing(db, sourceId, categories) {
+  return !!db.get(
+    `SELECT 1 AS x FROM channels c JOIN sources s ON s.id = c.source_id
+       JOIN epg_channels e ON e.source_id = s.id AND e.gen = s.epg_gen AND e.xml_id = COALESCE(c.custom_epg_id, c.epg_id)
+      WHERE c.source_id = ? AND c.active = 1 AND e.stored = 0
+        ${categories ? 'AND c.category_id IN (SELECT value FROM json_each(?))' : ''} LIMIT 1`,
+    categories ? [sourceId, JSON.stringify([...categories])] : [sourceId],
+  );
+}
+
 /** Re-run EPG association for a source against the EPG channels already stored. */
 export function rematchSource(db, sourceId) {
   const src = db.get('SELECT id, epg_gen FROM sources WHERE id = ?', [sourceId]);
@@ -268,19 +295,22 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
   });
 
   const chans = db.all(
-    'SELECT id, name, tvg_id, tvg_name, custom_name, custom_epg_id, extra FROM channels WHERE source_id = ? AND active = 1',
+    'SELECT id, category_id, name, tvg_id, tvg_name, custom_name, custom_epg_id, epg_id, epg_match, extra FROM channels WHERE source_id = ? AND active = 1',
     [src.id],
   );
   const matches = matchChannels(chans, [...epgChans.values()]);
   const needed = new Set();
-  for (const m of matches.values()) if (m.epgId) needed.add(m.epgId);
+  const used = guideCategories(db, src.id);
+  const wanted = used ? chans.filter((ch) => used.has(ch.category_id)) : chans;
+  const wantedIds = new Set(wanted.map((ch) => ch.id));
+  for (const ch of wanted) if (matches.get(ch.id)?.epgId) needed.add(matches.get(ch.id).epgId);
 
-  // Pass 2: programs for matched channels only, inside a rolling time window.
+  // Pass 2: programs for those channels only, inside a rolling time window.
   const t = now();
   const minTs = t - PROGRAMME_PAST_S;
   // Channels with catch-up keep the listings of what can still be watched.
   const guideOf = (ch) => ch.custom_epg_id || matches.get(ch.id)?.epgId;
-  let past = archiveGuides(chans, guideOf);
+  let past = archiveGuides(wanted, guideOf);
   const maxTs = t + guideHoursKept(db, src.id) * 3600;
   const ownerFile = new Map(); // first file to supply a channel's programs wins
   let count = 0;
@@ -312,8 +342,9 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
     for (const [id, m] of matchChannels(unmatched, [c])) {
       if (!m.epgId) continue;
       matches.set(id, m);
+      if (!wantedIds.has(id)) continue;
       needed.add(m.epgId);
-      past = archiveGuides(chans, guideOf);
+      past = archiveGuides(wanted, guideOf);
     }
   };
   for (let fi = 0; fi < files.length; fi++) {
@@ -337,8 +368,18 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
   flush();
   keepPastListings(db, src.id, src.epg_gen, gen, past, t);
 
+  const before = new Map(chans.map((ch) => [ch.id, ch]));
   db.tx(() => {
-    for (const [id, m] of matches) db.run('UPDATE channels SET epg_id = ?, epg_match = ? WHERE id = ?', [m.epgId, m.how, id]);
+    for (const [id, m] of matches) {
+      // Mostly the same as last time: writing only what changed spares the disk.
+      const ch = before.get(id);
+      if (ch.epg_id === (m.epgId ?? null) && ch.epg_match === (m.how ?? null)) continue;
+      db.run('UPDATE channels SET epg_id = ?, epg_match = ? WHERE id = ?', [m.epgId, m.how, id]);
+    }
+    if (used) {
+      db.run('UPDATE epg_channels SET stored = 0 WHERE source_id = ? AND gen = ? AND xml_id NOT IN (SELECT value FROM json_each(?))',
+        [src.id, gen, JSON.stringify([...needed])]);
+    }
     db.run('UPDATE sources SET epg_gen = ? WHERE id = ?', [gen, src.id]);
     db.run('DELETE FROM epg_channels WHERE source_id = ? AND gen <> ?', [src.id, gen]);
   });

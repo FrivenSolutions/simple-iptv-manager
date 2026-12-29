@@ -2756,6 +2756,79 @@ test('catch-up: marked and listed for channels the provider keeps, played throug
   await refresh();
 });
 
+test('a source can store the guide only for categories its outputs include', async () => {
+  const { db, jobs } = app.ctx;
+  const refresh = async () => {
+    await api('POST', `/api/sources/${xcId}/refresh`);
+    await jobs.idle();
+  };
+  const set = async (fields) => {
+    const src = (await api('GET', `/api/sources/${xcId}`)).data;
+    assert.equal((await api('PUT', `/api/sources/${xcId}`, { ...src, ...fields })).status, 200);
+    await jobs.idle();
+  };
+  const refreshes = () => db.get('SELECT refresh_count AS n FROM sources WHERE id = ?', [xcId]).n;
+  const stored = () => db.all(
+    'SELECT DISTINCT p.channel AS c FROM programmes p JOIN sources s ON s.id = p.source_id AND s.epg_gen = p.gen WHERE p.source_id = ? ORDER BY 1', [xcId],
+  ).map((r) => r.c);
+  // Only this test's output uses the source meanwhile.
+  const others = db.all('SELECT * FROM output_sources WHERE source_id = ?', [xcId]);
+  db.run('DELETE FROM output_sources WHERE source_id = ?', [xcId]);
+  await refresh();
+  const all = stored();
+  assert.ok(all.includes('newsnet.us') && all.includes('arena.uk'));
+
+  await set({ epg_used_only: true });
+  await refresh();
+  assert.deepEqual(stored(), all, 'no output uses the source yet: everything');
+
+  const o = (await api('POST', '/api/outputs', { name: 'Few' })).data;
+  const news = { action: 'include', op: 'equals', value: 'us| news' };
+  await api('PUT', `/api/outputs/${o.id}`, { source_ids: [xcId], rules: [news] });
+  await refresh();
+  const few = stored();
+  assert.ok(few.includes('newsnet.us') && !few.includes('arena.uk') && few.length < all.length);
+  assert.match(await (await fetch(`${base}/o/${o.token}/epg.xml`)).text(), /NewsNet show 0/);
+
+  // Another category: one refresh, once the picks have settled.
+  jobs.checkGuides();
+  jobs.checkGuides();
+  let n = refreshes();
+  assert.equal(jobs.queue.length + Number(jobs.running), 0, 'nothing is missing');
+  const cats = (await api('GET', `/api/outputs/${o.id}/categories`)).data;
+  const arena = db.get("SELECT category_id AS c, id FROM channels WHERE source_id = ? AND epg_id = 'arena.uk' AND active = 1", [xcId]);
+  const sport = cats.find((c) => c.id === arena.c);
+  await api('PUT', `/api/outputs/${o.id}`, { rules: [news, { action: 'include', op: 'equals', value: sport.name }] });
+  // Until then its channels aren't hidden for having nothing listed.
+  db.run('INSERT INTO output_category_settings (output_id, category_id, hide_by_guide, hide_unlisted) VALUES (?, ?, 1, 1)', [o.id, arena.c]);
+  app.ctx.bump();
+  assert.ok(app.ctx.selection(o.id).byId.has(arena.id), 'not hidden while its guide is not stored');
+  jobs.checkGuides();
+  await jobs.idle();
+  assert.equal(refreshes(), n, 'waits for the changes to settle');
+  jobs.checkGuides();
+  await jobs.idle();
+  assert.equal(refreshes(), n + 1);
+  assert.ok(stored().includes('arena.uk'));
+  jobs.checkGuides();
+  jobs.checkGuides();
+  await jobs.idle();
+  assert.equal(refreshes(), n + 1, 'only once');
+
+  assert.equal((await api('GET', '/api/export')).data.sources.find((x) => x.ref === xcId).epg_used_only, 1);
+  // Off again: the whole guide comes back at once.
+  n = refreshes();
+  await set({ epg_used_only: false });
+  assert.equal(refreshes(), n + 1);
+  assert.deepEqual(stored(), all);
+
+  await api('DELETE', `/api/outputs/${o.id}`);
+  for (const r of others) {
+    db.run('INSERT INTO output_sources (output_id, source_id, sort, cat_prefix, cat_suffix) VALUES (?, ?, ?, ?, ?)', [r.output_id, r.source_id, r.sort, r.cat_prefix, r.cat_suffix]);
+  }
+  await refresh();
+});
+
 test('movies the provider dropped a week ago are deleted, except renamed and hand-picked ones', async () => {
   const { db } = app.ctx;
   const src = (await api('GET', `/api/sources/${xcId}`)).data;

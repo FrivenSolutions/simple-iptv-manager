@@ -384,6 +384,12 @@ const MIGRATIONS = [
   -- Deleting a title looks for its hand picks.
   CREATE INDEX output_vod_overrides_item ON output_vod_overrides(item_id);
   `,
+  `
+  -- Store listings only for channels in categories the outputs include, not the whole guide.
+  ALTER TABLE sources ADD COLUMN epg_used_only INTEGER NOT NULL DEFAULT 0;
+  -- 0 = this guide channel's listings were left out when the guide was loaded.
+  ALTER TABLE epg_channels ADD COLUMN stored INTEGER NOT NULL DEFAULT 1;
+  `,
 ];
 
 // node:sqlite refuses undefined and booleans; map them to what SQLite stores.

@@ -35,6 +35,12 @@ embedded SQLite database and a few small dependencies.
   To make the guide players download smaller, set **Guide hours forward** and, for Xtream Codes
   sources, **Guide hours back** when editing a source (under **Guide (EPG)**). Forward can't exceed
   an output's **Guide days**. Back applies to channels with [catch-up](#catch-up).
+
+  A refresh rewrites the stored guide, which keeps a slow or shared disk busy with a provider of
+  tens of thousands of channels. **Store the guide only for categories my outputs include** (in the
+  same place, off by default) leaves the rest out. When an output includes another category, the
+  source refreshes on its own a minute or two later, once no streams are playing if refreshes are
+  set to wait for them.
 - **Filtering per output**
   - Category rules: *contains*, *does not contain*, *starts with*, *does not start with*,
     *ends with*, *does not end with*, *equals*, *does not equal* and *regex*.
