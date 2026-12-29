@@ -11,6 +11,7 @@ import {
   DEFAULT_GUIDE_PATTERNS, guidePatterns, guideHider, guideIdsOf, hiddenReason,
   checkNameRules, parseNameRules, nameCleaner, nowTitles, affixText,
 } from './filters.js';
+import { DAILY_TIME, validZone } from './schedule.js';
 import { rematchSource, guideHoursKept, guideMissing } from './ingest.js';
 import { JELLYFIN_CATEGORIES, parseJellyfin } from './outputs/epg.js';
 import { exportSettings, importSettings } from './backup.js';
@@ -114,7 +115,13 @@ function sourceFields(body, existing) {
     epg_back_hours: body.epg_back_hours === undefined ? existing?.epg_back_hours ?? null : int(body.epg_back_hours, null, 0, 31 * 24),
     epg_forward_hours: body.epg_forward_hours === undefined ? existing?.epg_forward_hours ?? null : int(body.epg_forward_hours, null, 1, 14 * 24),
     epg_used_only: body.epg_used_only === undefined ? existing?.epg_used_only ?? 0 : bool(body.epg_used_only),
+    // Blank = no set time. The zone is the browser's, as the server's own is often just UTC.
+    refresh_at: body.refresh_at === undefined ? existing?.refresh_at ?? null : optStr(body.refresh_at, 5),
+    refresh_tz: optStr(body.refresh_tz, 100) || existing?.refresh_tz || Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
+  if (f.refresh_at && !DAILY_TIME.test(f.refresh_at)) throw new HttpError(400, 'The daily refresh time must be HH:MM (24-hour)');
+  if (!f.refresh_at) f.refresh_tz = null;
+  else if (!validZone(f.refresh_tz)) throw new HttpError(400, 'Unknown time zone');
   if (type === 'xc') {
     if (!f.xc_host || !f.xc_username || !f.xc_password) throw new HttpError(400, 'Xtream Codes sources need a host, username and password');
   } else if (type === 'hdhr') {
@@ -752,9 +759,9 @@ export function registerApi(router, ctx) {
     const f = sourceFields(await readJson(req));
     const r = db.get(
       `INSERT INTO sources (name, type, url, epg_urls, xc_host, xc_username, xc_password, xc_stream_ext, hdhr_host, user_agent,
-                            live_only, refresh_minutes, enabled, max_streams, vod_refresh_minutes, epg_back_hours, epg_forward_hours, epg_used_only, sort, created_at)
+                            live_only, refresh_minutes, enabled, max_streams, vod_refresh_minutes, epg_back_hours, epg_forward_hours, epg_used_only, refresh_at, refresh_tz, sort, created_at)
        VALUES ($name, $type, $url, $epg_urls, $xc_host, $xc_username, $xc_password, $xc_stream_ext, $hdhr_host, $user_agent,
-               $live_only, $refresh_minutes, $enabled, $max_streams, $vod_refresh_minutes, $epg_back_hours, $epg_forward_hours, $epg_used_only, (SELECT COALESCE(MAX(sort), 0) + 1 FROM sources), $created_at)
+               $live_only, $refresh_minutes, $enabled, $max_streams, $vod_refresh_minutes, $epg_back_hours, $epg_forward_hours, $epg_used_only, $refresh_at, $refresh_tz, (SELECT COALESCE(MAX(sort), 0) + 1 FROM sources), $created_at)
        RETURNING id`,
       { ...f, created_at: now() },
     );
@@ -772,7 +779,7 @@ export function registerApi(router, ctx) {
          xc_password = $xc_password, xc_stream_ext = $xc_stream_ext, hdhr_host = $hdhr_host, user_agent = $user_agent, live_only = $live_only,
          refresh_minutes = $refresh_minutes, enabled = $enabled, max_streams = $max_streams,
          vod_refresh_minutes = $vod_refresh_minutes, epg_back_hours = $epg_back_hours, epg_forward_hours = $epg_forward_hours,
-         epg_used_only = $epg_used_only WHERE id = $id`,
+         epg_used_only = $epg_used_only, refresh_at = $refresh_at, refresh_tz = $refresh_tz WHERE id = $id`,
       { ...f, id: existing.id },
     );
     const refetch = ['url', 'epg_urls', 'xc_host', 'xc_username', 'xc_password', 'xc_stream_ext', 'hdhr_host', 'user_agent', 'live_only']

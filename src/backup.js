@@ -5,13 +5,14 @@ import { OPS, compilePatterns, checkNameRules, parseNameRules, affixText } from 
 import { ENCODERS, DEFAULT_LIGHT_MAX } from './light.js';
 import { parseJellyfin } from './outputs/epg.js';
 import { now } from './db.js';
+import { DAILY_TIME, validZone } from './schedule.js';
 
 export const FORMAT = 'iptv-manager-settings';
 export const FORMAT_VERSION = 1;
 
 const SOURCE_FIELDS = ['name', 'type', 'url', 'epg_urls', 'xc_host', 'xc_username', 'xc_password', 'xc_stream_ext',
   'hdhr_host', 'user_agent', 'live_only', 'refresh_minutes', 'enabled', 'max_streams', 'vod_refresh_minutes',
-  'epg_back_hours', 'epg_forward_hours', 'epg_used_only', 'sort'];
+  'epg_back_hours', 'epg_forward_hours', 'epg_used_only', 'refresh_at', 'refresh_tz', 'sort'];
 const OUTPUT_FIELDS = ['name', 'token', 'stream_mode', 'include_all', 'number_start', 'epg_days', 'xc_enabled',
   'xc_username', 'xc_password'];
 
@@ -255,15 +256,16 @@ export function importSettings(db, data) {
       const r = db.get(
         `INSERT INTO sources (name, type, url, epg_urls, xc_host, xc_username, xc_password, xc_stream_ext, hdhr_host, user_agent,
                               live_only, refresh_minutes, enabled, max_streams, vod_refresh_minutes,
-                              epg_back_hours, epg_forward_hours, epg_used_only, sort, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                              epg_back_hours, epg_forward_hours, epg_used_only, refresh_at, refresh_tz, sort, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
         [String(s.name || 'Source'), s.type, s.url ?? null, String(s.epg_urls || ''), s.xc_host ?? null, s.xc_username ?? null,
           s.xc_password ?? null, s.xc_stream_ext === 'm3u8' ? 'm3u8' : 'ts', s.hdhr_host ?? null, String(s.user_agent || ''), s.live_only !== false,
           Number.isFinite(Number(s.refresh_minutes)) ? Number(s.refresh_minutes) : 720, s.enabled !== false,
           Number.isInteger(s.max_streams) && s.max_streams >= 0 ? s.max_streams : null,
           Number.isInteger(s.vod_refresh_minutes) && s.vod_refresh_minutes >= 0 ? s.vod_refresh_minutes : 1440,
           Number.isInteger(s.epg_back_hours) && s.epg_back_hours >= 0 ? s.epg_back_hours : null,
-          Number.isInteger(s.epg_forward_hours) && s.epg_forward_hours > 0 ? s.epg_forward_hours : null, !!s.epg_used_only, s.sort ?? i, t],
+          Number.isInteger(s.epg_forward_hours) && s.epg_forward_hours > 0 ? s.epg_forward_hours : null, !!s.epg_used_only,
+          ...(DAILY_TIME.test(s.refresh_at) && validZone(s.refresh_tz) ? [s.refresh_at, s.refresh_tz] : [null, null]), s.sort ?? i, t],
       );
       ids.set(s.ref, r.id);
       summary.sources++;

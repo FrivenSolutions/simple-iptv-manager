@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { now } from './db.js';
+import { nextDaily, nextRefresh } from './schedule.js';
 import { guideCategories, guideMissing } from './ingest.js';
 
 const ERROR_RETRY_S = 30 * 60;
@@ -95,21 +96,27 @@ export class Jobs {
   }
 
   nextDue(s) {
-    if (!s.enabled || s.refresh_minutes <= 0) return null;
+    const daily = s.refresh_at && { at: s.refresh_at, tz: s.refresh_tz };
+    if (!s.enabled || (s.refresh_minutes <= 0 && !daily)) return null;
     if (!s.last_refresh_at) return now();
+    if (daily) {
+      const due = nextRefresh(s.last_refresh_at, s.refresh_minutes, daily);
+      return s.last_status === 'error' ? Math.min(due, s.last_refresh_at + ERROR_RETRY_S) : due;
+    }
     const wait = s.last_status === 'error' ? Math.min(s.refresh_minutes * 60, ERROR_RETRY_S) : s.refresh_minutes * 60;
     return s.last_refresh_at + wait;
   }
 
   tick() {
     const t = now();
-    const rows = this.ctx.db.all('SELECT id, name, enabled, refresh_minutes, last_refresh_at, last_status FROM sources');
+    const rows = this.ctx.db.all('SELECT id, name, enabled, refresh_minutes, refresh_at, refresh_tz, last_refresh_at, last_status FROM sources');
     const watching = this.watching();
     for (const s of rows) {
       const due = this.nextDue(s);
       if (due == null || due > t) continue;
-      // A source never loaded yet doesn't wait.
-      if (watching && s.last_refresh_at && t - due < HOLD_MAX_S) {
+      // A source never loaded yet doesn't wait, nor does the refresh set for a time of day.
+      const daily = s.refresh_at && s.last_refresh_at && nextDaily(s.last_refresh_at, { at: s.refresh_at, tz: s.refresh_tz }) <= t;
+      if (watching && s.last_refresh_at && !daily && t - due < HOLD_MAX_S) {
         if (!this.held.has(s.id)) {
           this.held.add(s.id);
           this.ctx.log(`Refresh of source "${s.name}" waits: ${watching} stream${watching === 1 ? '' : 's'} playing`);

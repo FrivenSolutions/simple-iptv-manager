@@ -2860,6 +2860,41 @@ test('movies the provider dropped a week ago are deleted, except renamed and han
   await app.ctx.jobs.idle();
 });
 
+test('a daily refresh time: saved with its zone, scheduled, and not held back by streams', async () => {
+  const { db, jobs } = app.ctx;
+  const src = (await api('GET', `/api/sources/${xcId}`)).data;
+  const put = (fields) => api('PUT', `/api/sources/${xcId}`, { ...src, ...fields });
+  assert.equal((await put({ refresh_at: '25:00', refresh_tz: 'UTC' })).status, 400);
+  assert.equal((await put({ refresh_at: '10:00', refresh_tz: 'Mars/Base' })).status, 400);
+  const r = await put({ refresh_minutes: 360, refresh_at: '10:00', refresh_tz: 'America/Denver' });
+  assert.deepEqual([r.status, r.data.refresh_at, r.data.refresh_tz], [200, '10:00', 'America/Denver']);
+  await jobs.idle();
+  assert.ok(r.data.next_refresh_at > r.data.last_refresh_at && r.data.next_refresh_at <= r.data.last_refresh_at + 8 * 3600);
+  const file = (await api('GET', '/api/export')).data.sources.find((x) => x.ref === xcId);
+  assert.deepEqual([file.refresh_at, file.refresh_tz], ['10:00', 'America/Denver']);
+
+  // Due a minute ago while something plays: held if it is one of the others, not if it is the daily one.
+  const t = Math.floor(Date.now() / 1000);
+  const hhmm = (ts) => new Date(ts * 1000).toISOString().slice(11, 16);
+  const started = (at) => {
+    db.run("UPDATE sources SET refresh_at = ?, refresh_tz = 'UTC', refresh_minutes = 360, last_refresh_at = ?, last_status = 'ok' WHERE id = ?", [at, t - 3600, xcId]);
+    jobs.tick();
+    return jobs.status(xcId) != null;
+  };
+  const watching = jobs.watching;
+  jobs.watching = () => 1;
+  try {
+    assert.equal(started(hhmm(t - 60 - 6 * 3600)), false);
+    assert.equal(started(hhmm(t - 60)), true);
+  } finally {
+    jobs.watching = watching;
+  }
+  await jobs.idle();
+  const off = await put({ refresh_at: '', refresh_tz: 'America/Denver' });
+  assert.deepEqual([off.data.refresh_at, off.data.refresh_tz], [null, null]);
+  await jobs.idle();
+});
+
 test('a movie refresh writes only the titles that changed', async () => {
   const { db } = app.ctx;
   const src = (await api('GET', `/api/sources/${xcId}`)).data;

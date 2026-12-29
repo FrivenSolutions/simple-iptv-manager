@@ -390,6 +390,11 @@ const MIGRATIONS = [
   -- 0 = this guide channel's listings were left out when the guide was loaded.
   ALTER TABLE epg_channels ADD COLUMN stored INTEGER NOT NULL DEFAULT 1;
   `,
+  `
+  -- A refresh at this time every day ("10:00", in this time zone), the others counted from it.
+  ALTER TABLE sources ADD COLUMN refresh_at TEXT;
+  ALTER TABLE sources ADD COLUMN refresh_tz TEXT;
+  `,
 ];
 
 // node:sqlite refuses undefined and booleans; map them to what SQLite stores.

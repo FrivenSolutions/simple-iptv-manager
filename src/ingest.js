@@ -416,8 +416,10 @@ async function refreshVod(ctx, src, data, tmps, force) {
   const t = now();
   let vod = data.vod;
   if (src.type === 'xc') {
-    const due = force || !src.vod_refreshed_at
-      || (src.vod_refresh_minutes > 0 && src.vod_refreshed_at + src.vod_refresh_minutes * 60 <= t);
+    // Up to half an hour early: "every 24 hours" must not miss a daily refresh by the minute or two
+    // the last one took, and slip to the next.
+    const every = src.vod_refresh_minutes * 60;
+    const due = force || !src.vod_refreshed_at || (every > 0 && src.vod_refreshed_at + every - Math.min(1800, every / 2) <= t);
     if (!due) return null;
     vod = await loadXcVod(src, data.api, { tmpFile: (label) => tmpFile(ctx, label), tmps, userAgent: src.user_agent });
   }

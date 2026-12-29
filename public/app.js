@@ -836,6 +836,8 @@ function sourceForm(src, onSaved = route) {
     'Movies and series reach players through an output\'s Xtream Codes login, once the output includes them. Large catalogs take a minute to load.');
   const vodHoursPart = field('Refresh movies & series every (hours)', f.vod_hours,
     'Catalogs are large and change slowly. 0 = only when you click Refresh.');
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  f.refresh_at = h('input', { type: 'time', value: src?.refresh_at || '' });
   f.epg_used = h('input', { type: 'checkbox', checked: !!src?.epg_used_only });
   const epgHint = h('p', { class: 'hint' });
   const epgBackPart = field('Guide hours back', f.epg_back,
@@ -872,7 +874,10 @@ function sourceForm(src, onSaved = route) {
       field('…or upload an XMLTV file', f.epg_file)),
     h('details', null,
       h('summary', null, 'Advanced'),
-      field('Refresh every (hours)', f.hours, '0 = only when you click Refresh.'),
+      h('div', { class: 'two' },
+        field('Refresh every (hours)', f.hours, '0 = only when you click Refresh, or at the daily time.'),
+        field('Daily refresh at', f.refresh_at,
+          `Optional. Runs at this time every day (${src?.refresh_tz || zone}), even while streams play; the others are counted from it. Every 6 hours with 10:00 AM: 10 AM, 4 PM, 10 PM and 4 AM.`)),
       vodHoursPart,
       field('User agent', f.user_agent, 'Sent to the provider for playlists, guides and proxied streams.'),
       field('Streams at once', f.max_streams,
@@ -888,6 +893,9 @@ function sourceForm(src, onSaved = route) {
       epg_urls: f.epg_urls.value, xc_host: f.xc_host.value, xc_username: f.xc_username.value, xc_password: f.xc_password.value,
       xc_stream_ext: f.xc_stream_ext.value, hdhr_host: f.hdhr_host.value, user_agent: f.user_agent.value,
       refresh_minutes: Math.round(Number(f.hours.value || 0) * 60), live_only: f.content.value === 'live', enabled: f.enabled.checked,
+      refresh_at: f.refresh_at.value,
+      // Kept as it was unless the time changes: editing something else while travelling mustn't move it.
+      refresh_tz: src?.refresh_tz && src.refresh_at === f.refresh_at.value ? src.refresh_tz : zone,
       vod_refresh_minutes: Math.round(Number(f.vod_hours.value || 0) * 60),
       max_streams: f.max_streams.value,
       epg_back_hours: f.epg_back.value, epg_forward_hours: f.epg_forward.value, epg_used_only: f.epg_used.checked,
@@ -3173,7 +3181,7 @@ function refreshCard(s) {
       ' Wait while streams are playing'),
     h('span', { class: 'hint' },
       'A scheduled refresh that comes due while anything plays through this server waits until it stops, for at most 12 hours. ',
-      'Refreshing by hand, or after changing a source, still happens right away.'));
+      'Refreshing by hand or after changing a source still happens right away, and a source\'s daily refresh time doesn\'t wait.'));
 }
 
 /** Test mode: reopen a stalled provider connection while players stay connected. */

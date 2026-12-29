@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { keepOrder } from '../src/vod.js';
+import { nextRefresh, validZone } from '../src/schedule.js';
 import { Readable } from 'node:stream';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -391,4 +392,27 @@ test('keepOrder changes as few sort values as it can, and always ends up in orde
     list = keepOrder(list);
     assert.ok(list.every((v, i) => !i || v > list[i - 1]), `in order after round ${round}`);
   }
+});
+
+test('nextRefresh: at the daily time every day, the others counted from it', () => {
+  const daily = { at: '10:00', tz: 'America/Denver' };
+  const ts = (s) => Date.parse(s) / 1000;
+  const run = (from, minutes, n, d = daily) => {
+    const out = [];
+    for (let t = ts(from); out.length < n; out.push(new Date(t * 1000).toISOString().slice(5, 16))) t = nextRefresh(t, minutes, d);
+    return out;
+  };
+  // 10:00 in Denver is 17:00 UTC in winter.
+  assert.deepEqual(run('2026-12-29T01:19:00Z', 360, 5), ['12-29T05:00', '12-29T11:00', '12-29T17:00', '12-29T23:00', '12-30T05:00']);
+  assert.deepEqual(run('2026-12-29T17:02:05Z', 360, 1), ['12-29T23:00'], 'counted from the time, not from when it finished');
+  assert.deepEqual(run('2026-12-29T01:00:00Z', 0, 2), ['12-29T17:00', '12-30T17:00'], 'daily only');
+  assert.deepEqual(run('2026-12-29T17:02:00Z', 1440, 2), ['12-30T17:00', '12-31T17:00']);
+  assert.deepEqual(run('2026-12-29T17:02:00Z', 300, 6), ['12-29T22:00', '12-30T03:00', '12-30T08:00', '12-30T13:00', '12-30T17:00', '12-30T22:00'], 'starts over each day');
+  assert.deepEqual(run('2026-12-29T17:02:00Z', 23 * 60, 1), ['12-30T17:00'], 'none just before the daily one');
+  assert.deepEqual(run('2026-12-29T17:02:00Z', 2880, 2), ['12-31T17:00', '01-02T17:00'], 'every two days');
+  // The clocks change (March 14 and November 7, 2027): still 10:00 there, and no extra refresh.
+  assert.deepEqual(run('2027-03-13T17:01:00Z', 360, 4), ['03-13T23:00', '03-14T05:00', '03-14T11:00', '03-14T16:00']);
+  assert.deepEqual(run('2027-11-06T16:01:00Z', 360, 4), ['11-06T22:00', '11-07T04:00', '11-07T10:00', '11-07T17:00']);
+  assert.deepEqual(run('2026-12-29T01:00:00Z', 720, 2, { at: '00:30', tz: 'Asia/Kolkata' }), ['12-29T07:00', '12-29T19:00']);
+  assert.deepEqual([validZone('America/Denver'), validZone('Mars/Base'), validZone(null)], [true, false, false]);
 });

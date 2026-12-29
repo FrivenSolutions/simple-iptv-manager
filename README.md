@@ -511,13 +511,17 @@ on to the next step). The same list shows on the dashboard. Use **Send test** to
 
 ### Source refreshes
 
-Each source refreshes on its own schedule (set on the source). A refresh runs on its own thread,
+Each source refreshes on its own schedule (set on the source, under **Advanced**): every so many
+hours, and optionally at a set time every day (**Daily refresh at**). With a daily time the others
+are counted from it: every 6 hours with 10:00 AM means 10 AM, 4 PM, 10 PM and 4 AM. The time is in
+the time zone of the browser it was set from, daylight saving included.
+ A refresh runs on its own thread,
 so streams keep playing smoothly while it reads a big channel list and guide, even on a slow disk.
 
 **Settings → Source refreshes → Wait while streams are playing** holds a scheduled refresh that
 comes due while anything plays through this server (proxy mode), until it stops, for at most 12
 hours. It also keeps the refresh's download off your internet connection during a game. Refreshing
-by hand, or after changing a source, still happens right away.
+by hand or after changing a source still happens right away, and a **Daily refresh at** time doesn't wait.
 
 ### Provider stalls (test mode)
 
@@ -867,7 +871,7 @@ The layout of `src/`:
 | `outputs/` | M3U, XMLTV and Xtream Codes output (live, movies and series) |
 | `stream.js`, `streams.js`, `viewers.js` | Redirect and proxy streaming, shared connections and limits, who is watching |
 | `light.js`, `rtsp.js` | Light streams and RTSP cameras (ffmpeg) |
-| `backup.js`, `autobackup.js`, `db.js`, `jobs.js` | Settings export/import, daily backups, schema, refresh scheduler |
+| `backup.js`, `autobackup.js`, `db.js`, `jobs.js`, `schedule.js` | Settings export/import, daily backups, schema, refresh scheduler |
 | `alerts.js`, `updates.js`, `webupdate.js`, `version.js` | Alerts, update check, Update now, running version |
 
 Issues and pull requests are welcome. Please run `npm test` before opening a pull request, and add
