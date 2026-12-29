@@ -264,7 +264,7 @@ async function loadEpg(ctx, src, epgUrls, tmps, localFiles = [], warnings = []) 
     const tmp = tmpFile(ctx, `src${src.id}-epg`);
     tmps.push(tmp);
     try {
-      files.push(await download(url, tmp, { userAgent: src.user_agent, dataDir: ctx.dataDir }));
+      files.push(await download(url, tmp, { userAgent: src.user_agent, dataDir: ctx.dataDir, gzip: true }));
     } catch (e) {
       errors.push(e.message);
     }

@@ -7,6 +7,8 @@ import { refreshSource } from './ingest.js';
 
 const { dbFile, dataDir, hdhrApi, id, forceVod } = workerData;
 const db = openDb(dbFile);
+// 64 MB of its own cache while it runs (SQLite's default is 2): far fewer reads of the same pages.
+db.exec('PRAGMA cache_size = -65536');
 try {
   await refreshSource({
     db,

@@ -74,9 +74,11 @@ export function isFetchInternalError(err) {
 
 /**
  * Fetch `url` into `dest` and return the path to read. `upload:<name>` refers to a
- * file previously uploaded through the UI and is read in place.
+ * file previously uploaded through the UI and is read in place. With `gzip`, the file is stored
+ * compressed (read it with openMaybeGzip): a big guide is hundreds of MB of text, which would
+ * keep a slow disk busy and push the database out of memory while a refresh runs.
  */
-export async function download(url, dest, { userAgent, dataDir } = {}) {
+export async function download(url, dest, { userAgent, dataDir, gzip = false } = {}) {
   if (url.startsWith('upload:')) {
     const p = uploadPath(dataDir, url);
     if (!fs.existsSync(p)) throw new Error(`Uploaded file is missing: ${path.basename(p)}`);
@@ -88,8 +90,30 @@ export async function download(url, dest, { userAgent, dataDir } = {}) {
     res.resume();
     throw new Error(`HTTP ${res.status} from ${redact(url)}`);
   }
-  await pipeline(res, fs.createWriteStream(dest));
+  if (gzip) await pipeline(res, gzipUnlessGzipped, fs.createWriteStream(dest));
+  else await pipeline(res, fs.createWriteStream(dest));
   return dest;
+}
+
+/** Compresses a stream, lightly, unless it is a gzip file already (a guide served as .xml.gz). */
+async function* gzipUnlessGzipped(source) {
+  const it = source[Symbol.asyncIterator]();
+  let head = Buffer.alloc(0);
+  let next;
+  while (head.length < 2 && !(next = await it.next()).done) head = Buffer.concat([head, next.value]);
+  const all = async function* () {
+    if (head.length) yield head;
+    for (let r = await it.next(); !r.done; r = await it.next()) yield r.value;
+  };
+  if (head[0] === 0x1f && head[1] === 0x8b) {
+    yield* all();
+    return;
+  }
+  const gz = zlib.createGzip({ level: 1 });
+  const fed = pipeline(all, gz);
+  fed.catch(() => {}); // reported below, through gz
+  yield* gz;
+  await fed;
 }
 
 export async function fetchJson(url, { userAgent } = {}) {
