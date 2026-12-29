@@ -2756,6 +2756,37 @@ test('catch-up: marked and listed for channels the provider keeps, played throug
   await refresh();
 });
 
+test('movies the provider dropped a week ago are deleted, except renamed and hand-picked ones', async () => {
+  const { db } = app.ctx;
+  const src = (await api('GET', `/api/sources/${xcId}`)).data;
+  await api('PUT', `/api/sources/${xcId}`, { ...src, live_only: false });
+  await app.ctx.jobs.idle();
+  const listed = db.get('SELECT COUNT(*) AS n FROM vod_items WHERE source_id = ? AND active = 1', [xcId]).n;
+  assert.ok(listed > 0);
+  const add = (key, days, name = null) => db.get(
+    `INSERT INTO vod_items (source_id, kind, key, name, custom_name, active, last_seen) VALUES (?, 'movie', ?, ?, ?, 0, ?) RETURNING id`,
+    [xcId, key, key, name, Date.now() - days * 86400_000],
+  ).id;
+  add('gone-old', 8);
+  add('gone-recent', 6);
+  add('gone-renamed', 8, 'Mine');
+  const o = (await api('POST', '/api/outputs', { name: 'Picks' })).data;
+  db.run("INSERT INTO output_vod_overrides (output_id, item_id, state) VALUES (?, ?, 'include')", [o.id, add('gone-picked', 8)]);
+  await api('POST', `/api/sources/${xcId}/refresh`);
+  await app.ctx.jobs.idle();
+  assert.deepEqual(db.all("SELECT key FROM vod_items WHERE key LIKE 'gone-%' ORDER BY key").map((r) => r.key), ['gone-picked', 'gone-recent', 'gone-renamed']);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM vod_items WHERE source_id = ? AND active = 1', [xcId]).n, listed);
+  // The counts pages ask for every few seconds come from the small index alone.
+  for (const where of [`source_id = ${xcId} AND active = 1 AND kind = 'movie'`, "active = 1 AND kind = 'movie'"]) {
+    const plan = db.all(`EXPLAIN QUERY PLAN SELECT COUNT(*) FROM vod_items WHERE ${where}`).map((r) => r.detail).join();
+    assert.match(plan, /COVERING INDEX vod_items_listed/);
+  }
+  await api('DELETE', `/api/outputs/${o.id}`);
+  db.run("DELETE FROM vod_items WHERE key LIKE 'gone-%'");
+  await api('PUT', `/api/sources/${xcId}`, { ...src, live_only: src.live_only });
+  await app.ctx.jobs.idle();
+});
+
 test('duplicating an output copies everything but its URLs and Xtream Codes login', async () => {
   const orig = (await api('GET', `/api/outputs/${outputId}`)).data;
   const r = await api('POST', `/api/outputs/${outputId}/clone`);

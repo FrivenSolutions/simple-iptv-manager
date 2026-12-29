@@ -5,6 +5,8 @@ import { jsonObjects } from './jsonstream.js';
 import { now } from './db.js';
 
 const CHUNK = 2000;
+// Titles a provider stopped listing stay this long: a short list one day must not cost their ids.
+const GONE_KEEP_MS = 7 * 86400_000;
 export const yieldToLoop = () => new Promise((r) => setImmediate(r));
 
 /** "Show Name S01 E02", "Show.Name.S01E02", "Show - S1E2 - Title" -> { show, season, episode }. */
@@ -170,8 +172,30 @@ export async function applyVod(db, src, vod) {
     }
     db.run('UPDATE vod_items SET active = 0 WHERE source_id = ? AND last_seen <> ?', [src.id, mark]);
   });
+  await dropGone(db, src.id, mark - GONE_KEEP_MS);
   const count = (kind) => vod.items.filter((it) => it.kind === kind).length;
   return { movies: count('movie'), series: count('series'), categories: catIds.size, newCategories: added };
+}
+
+/**
+ * Deletes titles last listed before a time, in chunks so other writes get their turn. Renamed and
+ * hand-picked ones stay: they get their edits back should the provider list them again.
+ */
+async function dropGone(db, sourceId, before) {
+  const ids = db.all(
+    `SELECT id FROM vod_items WHERE source_id = ? AND active = 0 AND last_seen < ? AND custom_name IS NULL
+        AND id NOT IN (SELECT item_id FROM output_vod_overrides)`,
+    [sourceId, before],
+  ).map((r) => r.id);
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    db.tx(() => {
+      for (const id of ids.slice(i, i + CHUNK)) {
+        // Checked again: it may have been renamed or picked since.
+        db.run('DELETE FROM vod_items WHERE id = ? AND custom_name IS NULL AND id NOT IN (SELECT item_id FROM output_vod_overrides WHERE item_id = ?)', [id, id]);
+      }
+    });
+    await yieldToLoop();
+  }
 }
 
 /** Switch a source's movies and series off (its setting went back to live TV only). */
